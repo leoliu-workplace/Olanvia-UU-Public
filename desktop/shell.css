@@ -1,0 +1,502 @@
+/* The desktop chrome is part of the native host and never overlays a browser tab. */
+.native-window {
+  --frame-height: 44px;
+  --side: clamp(194px, 18.5vw, 234px);
+  --surface: linear-gradient(145deg, #ffffffde, #fbfcffb8 80%, #fff9);
+  --lift: 0 7px 22px #2331520a, 0 1px 3px #28385707;
+  user-select: none;
+}
+.native-window body {
+  background: #edf1f7;
+  color: #1b1c20;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+}
+.native-window input,
+.native-window textarea,
+.native-window .kv strong {
+  user-select: text;
+}
+#window-bar {
+  height: var(--frame-height);
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 150;
+  display: flex;
+  align-items: center;
+  cursor: default;
+}
+#window-controls {
+  display: flex;
+  align-items: center;
+  margin-left: 17px;
+  isolation: isolate;
+}
+#window-controls button {
+  width: 21px;
+  height: 28px;
+  padding: 0;
+  cursor: default;
+  border: 0;
+  outline-offset: 0;
+  border-radius: 10px;
+}
+#window-controls button span {
+  --button: #ff5f57;
+  --ring: #e34b43;
+  display: grid;
+  place-items: center;
+  height: 13px;
+  width: 13px;
+  border-radius: 50%;
+  background: var(--button);
+  box-shadow:
+    inset 0 0 0 0.7px var(--ring),
+    inset 0 1.2px 0.6px #ffffff30,
+    0 0.4px 0.6px #fff8;
+}
+#window-controls button:nth-child(2) span {
+  --button: #ffbd2e;
+  --ring: #dfa123;
+}
+#window-controls button:nth-child(3) span {
+  --button: #28c840;
+  --ring: #19aa33;
+}
+#window-controls button:active span {
+  filter: brightness(0.86);
+}
+#window-controls svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: #52130aa6;
+  stroke-linecap: round;
+  stroke-width: 1.45;
+  opacity: 0;
+}
+#window-controls button:nth-child(2) svg {
+  stroke: #704200d1;
+}
+#window-controls button:nth-child(3) svg {
+  fill: #085817c9;
+  stroke: none;
+}
+#window-controls:is(:hover, :focus-within) svg {
+  opacity: 1;
+}
+.inactive #window-controls:not(:hover) button span {
+  background: #c6c8cf;
+  box-shadow: inset 0 0 0 0.7px #0001;
+}
+#window-controls .restore,
+.win-maximized #window-controls .enlarge {
+  display: none;
+}
+.win-maximized #window-controls .restore {
+  display: block;
+}
+#window-title {
+  display: none;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  font-weight: 600;
+  color: #484c58;
+}
+#resize-grips {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  pointer-events: none;
+}
+#resize-grips div {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+}
+#resize-grips [data-edge='n'],
+#resize-grips [data-edge='s'] {
+  left: 9px;
+  right: 9px;
+  height: 5px;
+}
+#resize-grips [data-edge='w'],
+#resize-grips [data-edge='e'] {
+  top: 9px;
+  bottom: 9px;
+  width: 5px;
+}
+#resize-grips div[data-edge^='n'] {
+  top: 0;
+}
+#resize-grips div[data-edge^='s'] {
+  bottom: 0;
+}
+#resize-grips div[data-edge$='e'] {
+  right: 0;
+}
+#resize-grips div[data-edge$='w'] {
+  left: 0;
+}
+#resize-grips div:is([data-edge='se'], [data-edge='ne'], [data-edge='nw'], [data-edge='sw']) {
+  width: 10px;
+  height: 10px;
+}
+.win-maximized #resize-grips,
+:fullscreen #resize-grips,
+html:has(:fullscreen) #resize-grips,
+html:has(:fullscreen) #window-bar {
+  display: none;
+}
+.native-window .streaming #window-bar {
+  width: 100%;
+  height: var(--frame-height);
+  background: #202126;
+  border-bottom: 1px solid #ffffff0f;
+}
+.native-window .streaming #window-title {
+  display: block;
+  color: #e8e8ec;
+}
+.native-window .streaming #viewer:not(:fullscreen) {
+  top: var(--frame-height);
+  height: calc(100% - var(--frame-height));
+}
+.native-window .streaming #viewer:fullscreen {
+  top: 0;
+  height: 100%;
+  width: 100%;
+}
+.native-window .streaming #resize-grips div {
+  pointer-events: none;
+}
+.native-window .streaming #resize-grips div[data-edge^='n'] {
+  pointer-events: auto;
+}
+.native-window button:not(#window-controls button) {
+  cursor: default;
+}
+.native-window #content {
+  scrollbar-width: thin;
+  scrollbar-color: #4d556d38 transparent;
+}
+.native-window #shell {
+  background:
+    radial-gradient(ellipse at 80% 78%, #eeeafa80, transparent 63%),
+    radial-gradient(ellipse at 8% 5%, #e0ecff9e, transparent 58%),
+    #f1f4fa url('light.svg') center/cover no-repeat;
+}
+@media (min-width: 980px) {
+  .native-window #shell {
+    grid-template-columns: var(--side) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .native-window #shell header {
+    position: relative;
+    z-index: 2;
+    margin: 9px 0 9px 9px;
+    padding: 0;
+    border-radius: 23px;
+    background: linear-gradient(157deg, #ffffffb8, #f6f8ff70 47%, #f2f5fa8c);
+    border: 1px solid #ffffffed;
+    box-shadow:
+      inset 0 1px 1px #fff,
+      inset 0 -1px 1px #ffffffaf,
+      0 2px 9px #334b7510;
+    backdrop-filter: blur(28px) saturate(132%);
+  }
+  .native-window #window-controls {
+    margin-left: 21px;
+  }
+  .native-window #window-bar {
+    height: 57px;
+  }
+  .native-window #shell .header-inner {
+    height: 100%;
+    width: 100%;
+    display: flex;
+    flex-flow: column nowrap;
+    gap: 0;
+    padding: 57px 11px 14px;
+    align-items: stretch;
+    justify-content: flex-start;
+  }
+  .native-window .brand {
+    font-size: 20px;
+    letter-spacing: -0.7px;
+    gap: 7px;
+    justify-content: flex-start;
+    padding-left: 10px;
+    height: 44px;
+    flex: none;
+  }
+  .native-window .brand img {
+    width: 35px;
+    height: 35px;
+    margin: 0 3px 0 0;
+  }
+  .native-window .brand span {
+    margin-left: -3px;
+  }
+  .native-window #nav {
+    position: static;
+    display: flex;
+    gap: 4px;
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    max-width: none;
+    width: 100%;
+    margin-top: 26px;
+    box-shadow: none;
+    padding: 0;
+    border: none;
+    background: none;
+    backdrop-filter: none;
+  }
+  .native-window #nav:before {
+    display: none;
+  }
+  .native-window #nav button {
+    width: 100%;
+    height: 42px;
+    justify-content: flex-start;
+    padding: 0 14px;
+    border-radius: 14px;
+    color: #3c414d;
+    font-size: 14px;
+    font-weight: 500;
+    gap: 12px;
+  }
+  .native-window #nav button .ico {
+    stroke-width: 1.85;
+  }
+  .native-window #nav button:not(.active):hover {
+    background: #68748e10;
+    color: #202631;
+  }
+  .native-window #nav button.active {
+    color: #155cc6;
+    background: linear-gradient(145deg, #d8e9ff, #cfe2f9b5);
+    box-shadow:
+      inset 0 1px 1px #ffffffcc,
+      0 1px 2px #17386208;
+    font-weight: 600;
+  }
+  .native-window .right {
+    margin-top: auto;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 16px 9px 2px;
+    border-top: 1px solid #18294712;
+  }
+  .native-window .network {
+    font-size: 13px;
+    gap: 7px;
+  }
+  .native-window .avatar {
+    width: 32px;
+    height: 32px;
+    font-size: 14px;
+  }
+  .native-window #page {
+    width: min(calc(100% - 68px), 1080px);
+    padding: 58px 0 26px;
+  }
+  .native-window .heading {
+    margin: 0 0 25px;
+  }
+  .native-window h1 {
+    font-size: 29px;
+    line-height: 1.28;
+    letter-spacing: -1px;
+    font-weight: 650;
+  }
+  .native-window .hint {
+    font-size: 13px;
+    margin-top: 8px;
+  }
+  .native-window .commands {
+    gap: 10px;
+  }
+  .native-window .commands button {
+    height: 39px;
+    font-size: 13px;
+  }
+  .native-window .commands .square {
+    width: 39px;
+  }
+  .native-window .cards {
+    gap: 20px;
+  }
+  .native-window .card {
+    border-radius: 25px;
+  }
+  .native-window .card-body {
+    position: relative;
+    padding: 21px 23px;
+    height: clamp(269px, 39.5vh, 335px);
+  }
+  .native-window .card .visual {
+    bottom: 70px;
+  }
+  .native-window .card .visual img {
+    width: 76%;
+    left: 12%;
+    right: auto;
+    top: 49.7%;
+    height: 63%;
+    max-height: none;
+    object-fit: contain;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  .native-window .card .platform {
+    height: 21px;
+    font-size: 13px;
+    gap: 8px;
+  }
+  .native-window .platform .os {
+    width: 17px;
+    height: 17px;
+  }
+  .native-window .card .more {
+    top: 11px;
+    right: 13px;
+  }
+  .native-window .card h2 {
+    position: absolute;
+    bottom: 20px;
+    left: 23px;
+    max-width: 65%;
+    font-size: 24px;
+    line-height: 1.22;
+    letter-spacing: -0.6px;
+    margin: 0;
+  }
+  .native-window .card-body .state {
+    position: absolute;
+    bottom: 24px;
+    right: 23px;
+    font-size: 13px;
+  }
+  .native-window .card-bottom {
+    height: 70px;
+    padding: 0 18px 0 22px;
+  }
+  .native-window .card-bottom span {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .native-window .card-bottom .btn {
+    height: 37px;
+    padding: 0 17px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .native-window .section-title {
+    font-size: 18px;
+    margin: 29px 0 14px;
+  }
+  .native-window .shortcuts {
+    border-radius: 22px;
+    padding: 21px 0;
+  }
+  .native-window .shortcuts .shortcut {
+    padding: 0 clamp(14px, 1.55vw, 22px);
+    gap: 11px;
+  }
+  .native-window .shortcuts .tile {
+    width: 39px;
+    height: 39px;
+    border-radius: 13px;
+  }
+  .native-window .shortcuts .text b {
+    font-size: 14px;
+  }
+  .native-window .shortcuts .text small {
+    font-size: 12px;
+  }
+  .native-window .foot {
+    margin-top: 27px;
+    font-size: 12px;
+  }
+}
+@media (min-width: 980px) and (max-width: 1120px) {
+  .native-window #page {
+    width: calc(100% - 48px);
+  }
+  .native-window .card-bottom {
+    padding: 0 13px 0 15px;
+  }
+  .native-window .cards {
+    gap: 15px;
+  }
+  .native-window .shortcuts .shortcut {
+    padding: 0 11px;
+    gap: 9px;
+  }
+  .native-window .shortcuts .shortcut > .ico {
+    display: none;
+  }
+}
+@media (min-width: 980px) and (max-height: 699px) {
+  .native-window #page {
+    padding-top: 42px;
+  }
+  .native-window #window-bar {
+    width: var(--side);
+  }
+  .native-window .heading {
+    margin-bottom: 18px;
+  }
+  .native-window .card-body {
+    height: 245px;
+  }
+  .native-window .card .visual img {
+    height: 60%;
+  }
+  .native-window .card h2 {
+    font-size: 21px;
+    bottom: 16px;
+  }
+  .native-window .card-body .state {
+    bottom: 19px;
+  }
+  .native-window .section-title {
+    margin: 20px 0 12px;
+  }
+  .native-window .shortcuts {
+    padding: 15px 0;
+  }
+}
+@media (max-width: 979px) {
+  .native-window #window-title {
+    display: block;
+  }
+  .native-window #shell header {
+    padding-top: var(--frame-height);
+  }
+  .native-window .header-inner {
+    height: 62px;
+  }
+  .native-window #page {
+    padding-top: 25px;
+  }
+  .native-window .header-inner .brand {
+    font-size: 18px;
+  }
+  .native-window .brand img {
+    width: 30px;
+    height: 30px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .native-window #shell header {
+    backdrop-filter: none;
+    background: #f8f9fc;
+  }
+}

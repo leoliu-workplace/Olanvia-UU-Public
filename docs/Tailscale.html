@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Tailscale 下载与连接指南 · Olanvia UU</title>
+<style>
+  :root {color-scheme:light dark;--ink:#191b21;--body:#505763;--hint:#626a76;--line:#18213d16;--card:#ffffffdf;--accent:#085ebc;--soft:#e9f2ff;--base:#f5f6fa;--tint:#e3ebfc}
+  * {box-sizing:border-box}
+  body {margin:0;color:var(--ink);background:radial-gradient(ellipse at 85% -10%,var(--tint),transparent 62%),var(--base);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh}
+  main {max-width:900px;margin:auto;padding:clamp(26px,5vw,54px) 24px;padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right));padding-bottom:max(36px,env(safe-area-inset-bottom))}
+  header,.brand,.link {display:flex;align-items:center}
+  header {justify-content:space-between;margin-bottom:34px;color:var(--hint);font-size:14px}
+  .brand {gap:10px;font-size:19px;font-weight:700;letter-spacing:-.45px;color:var(--ink)}
+  h1,h2,p {margin:0}
+  h1 {font-size:clamp(29px,5.3vw,44px);letter-spacing:-.04em;line-height:1.25;margin-bottom:9px}
+  h2 {font-size:21px;letter-spacing:-.03em;margin:32px 0 12px}
+  p {color:var(--body)}
+  a {color:var(--accent);text-underline-offset:3px}
+  a:focus-visible,summary:focus-visible {outline:3px solid var(--accent);outline-offset:4px}
+  nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:24px 0 14px}
+  .link,ol {border:1px solid var(--line);border-radius:21px;background:var(--card);box-shadow:0 5px 16px #15274806}
+  .link {gap:13px;padding:20px 18px;text-decoration:none;line-height:1.4}
+  .link:hover {border-color:var(--accent)}
+  .link b {display:block;color:var(--ink);font-size:17px;white-space:nowrap}
+  .link span {font-size:14px}
+  .link svg {width:29px;height:29px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .link::after {content:"↗";margin-left:auto;font-size:19px}
+  ol {list-style:none;padding:0 23px;margin:0;counter-reset:how}
+  li {position:relative;padding:18px 0 18px 44px;counter-increment:how}
+  li+li {border-top:1px solid var(--line)}
+  li::before {content:counter(how);position:absolute;top:19px;left:0;display:grid;place-items:center;width:29px;height:29px;font-size:15px;font-weight:650;border-radius:50%;background:var(--soft);color:var(--accent)}
+  li p {font-size:15px;margin-top:3px}
+  details {padding:16px 0;border-bottom:1px solid var(--line);font-size:15px}
+  summary {font-weight:600;cursor:pointer}
+  details p {margin-top:10px}
+  footer {margin-top:22px;color:var(--hint);font-size:13px}
+  @media(max-width:760px){nav{grid-template-columns:1fr;gap:9px;margin:20px 0}.link{padding:13px 18px;border-radius:17px}.link span{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1}.link b{font-size:16px}.link svg{width:25px;height:25px}header{margin-bottom:27px}ol{padding:0 16px}li{padding-left:38px}main{padding:28px max(18px,env(safe-area-inset-right)) max(36px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}}
+  @media(max-width:372px){.link span{display:block}.link{padding:10px 15px}}
+  @media(prefers-color-scheme:dark){:root{--ink:#f5f6f9;--body:#c0c6d1;--hint:#a7b0c2;--line:#ffffff19;--card:#212531ef;--accent:#8bc2ff;--soft:#233955;--base:#13151c;--tint:#212f48}}
+  @media print {body{background:white;color:black}main{padding:0}nav{display:block}.link{box-shadow:none;padding:6px}.link::after{content:attr(href);font-size:12px}ol{box-shadow:none}h2{margin-top:16px}}
+</style>
+</head>
+<body>
+<main>
+<header><span class="brand"><svg aria-hidden="true" width="36" height="36" viewBox="0 0 96 96"><rect width="96" height="96" rx="23" fill="#101116"/><g fill="none" stroke="#f4f5f8" stroke-width="8"><path d="M76 45A28.5 28.5 0 1 1 59 22"/><path stroke-linecap="round" d="M33 41v7a15 15 0 0 0 30 0v-7"/></g><circle cx="70" cy="29" r="6" fill="white"/></svg>Olanvia UU</span>连接指南</header>
+<h1>先安装 Tailscale</h1>
+<p>在要使用的电脑、手机和平板上分别安装官方客户端。已经安装的设备直接登录即可。</p>
+<nav aria-label="Tailscale 官方下载">
+  <a class="link" href="https://tailscale.com/download/windows"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5 22 2v20L2 19ZM2 12h20M10.5 4v16"/></svg><span><b>Windows</b>官方下载</span></a>
+  <a class="link" href="https://tailscale.com/download/mac"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></svg><span><b>macOS</b>官方下载</span></a>
+  <a class="link" href="https://tailscale.com/download/ios"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M10.5 18.7h3"/></svg><span><b>iPhone / iPad</b>官方下载</span></a>
+</nav>
+<h2>连接你的设备</h2>
+<ol>
+  <li><b>用同一个账号登录 Tailscale</b><p>在所有设备上选择同一个私人网络，确认状态为「已连接」。在 iPhone 或 iPad 上，按系统提示允许添加 VPN 配置。</p></li>
+  <li><b>在电脑上安装 Olanvia UU</b><p>按项目 README 运行对应系统的检查和安装命令。单台 Windows 或 Mac 就能使用。需要一个入口管理两台电脑时，请在首次安装前选择双机部署。仅登录 Tailscale 不会自动添加主机。</p></li>
+  <li><b>用手机或平板扫码配对</b><p>在一台常开电脑上点「配对手机」，用系统相机扫码，在 Safari 或 Chrome 打开。也可以在「连接与安全」查看手机入口，打开后输入 6 位配对码。配对码 5 分钟内有效，只能用一次。</p></li>
+  <li><b>选择要连接的电脑</b><p>点「远程连接」开始操作，或从「多屏扩展」选择可用的副屏。日常使用时保持 Tailscale 已连接。需要桌面图标时，可在 Safari 分享菜单点「添加到主屏幕」。</p></li>
+</ol>
+<details><summary>打不开网页或设备显示离线</summary>
+<p>确认入口电脑和目标电脑都已开机、已登录桌面，且 Tailscale 和 Olanvia UU 都在运行。入口电脑关机时，改用另一台已配置电脑的入口。切换浏览器或从主屏幕打开后，可能需要重新配对。</p>
+<p>首次部署时，检查网络是否已启用 MagicDNS 和 HTTPS，以及入口电脑的 <a href="https://tailscale.com/docs/features/tailscale-serve">Tailscale Serve</a> 是否提供 9460 端口的私有入口。无需开启公网 Funnel。<a href="https://tailscale.com/docs/how-to/set-up-https-certificates">查看 HTTPS 设置</a></p>
+</details>
+<details><summary>Mac 可以连接，但没有画面或不能操控</summary>
+<p>在 Mac 菜单栏选择「授权录屏和设备控制」。前往「系统设置 → 隐私与安全」，为 Olanvia UU 允许「录屏与系统录音」和「设备控制和数据访问」（部分版本称「辅助功能」），然后按提示重新打开应用。</p>
+</details>
+<footer>只在 Tailscale 官方页面登录。请勿分享配对二维码、配对码或电脑中的配置文件。</footer>
+</main>
+</body>
+</html>

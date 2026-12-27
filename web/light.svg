@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1100" fill="none" preserveAspectRatio="xMidYMid slice">
+ <defs>
+  <linearGradient id="wash" x1=".8" y1="0" x2=".3" y2="1"><stop stop-color="#f8faff"/><stop offset=".46" stop-color="#e6ecf7"/><stop offset="1" stop-color="#eff2f9"/></linearGradient>
+  <linearGradient id="glint" x1=".2" y1=".7" x2=".75" y2=".1"><stop stop-color="#fff" stop-opacity=".12"/><stop offset=".6" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/></linearGradient>
+  <linearGradient id="silk" x1="0" y1=".42" x2=".93" y2=".74"><stop stop-color="#b7caec" stop-opacity=".58"/><stop offset=".48" stop-color="#e3e9fa" stop-opacity=".16"/><stop offset="1" stop-color="#cdc8ec" stop-opacity=".6"/></linearGradient>
+  <radialGradient id="bright" cx=".06" cy=".1" r=".85"><stop stop-color="#fff" stop-opacity=".96"/><stop offset=".8" stop-color="#fff" stop-opacity="0"/></radialGradient>
+ </defs>
+ <rect width="1600" height="1100" fill="url(#wash)"/>
+ <path d="M-270 965Q315 111 754 253T1820 -280V1190H-270Z" fill="url(#silk)" opacity=".61"/>
+ <path d="M-140 740C339 1180 994 745 1263 380Q1553 13 1738 128V1275H-140Z" fill="url(#glint)" stroke="#fff" stroke-opacity=".7" stroke-width="2"/>
+ <path d="M-100 785C374 1163 1029 711 1322 382Q1547 124 1750 113V1270H-100Z" fill="url(#silk)" opacity=".5"/>
+ <path d="M-99 532C285 32 670 1016 1788 300L1752 1296H-100Z" fill="url(#glint)" opacity=".57"/>
+ <path d="M-100 471C294 65 580 1045 1646 361V1200H-100Z" fill="url(#silk)" opacity=".24"/>
+ <rect width="1600" height="1100" fill="url(#bright)"/>
+</svg>

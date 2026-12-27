@@ -1,0 +1,146 @@
+package main
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+)
+
+func appBin() string { return filepath.Join(binDir, "Olanvia") }
+func showWindow()    {}
+func desktop() {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	ticker := time.NewTicker(3 * time.Second)
+	parent := os.Getppid()
+	for {
+		select {
+		case <-sig:
+			return
+		case <-ticker.C:
+			if os.Getppid() != parent {
+				return
+			}
+		}
+	}
+}
+
+var probeLock sync.Mutex
+var lastProbe time.Time
+var current Display
+
+func probe() Display {
+	probeLock.Lock()
+	defer probeLock.Unlock()
+	if time.Since(lastProbe) > 3*time.Second {
+		if b, e := exec.Command(appBin(), "--probe").Output(); e == nil {
+			var d Display
+			if json.Unmarshal(b, &d) == nil {
+				current = d
+				lastProbe = time.Now()
+			}
+		}
+	}
+	return current
+}
+func capture(s *Session, emit videoSink) error {
+	args := []string{"--stream", strconv.Itoa(s.opt.Height), strconv.Itoa(s.opt.FPS), strconv.Itoa(s.opt.Rate), s.panel.ID, "--pts"}
+	if s.opt.LocalCursor {
+		args = append(args, "--local-cursor")
+	}
+	// This path has RTCP PLI/FIR recovery. Keep the existing one-second
+	// recovery bound for compatibility streams and the stability preset.
+	if s.opt.LowDelay && s.opt.Transport == "rtc" {
+		args = append(args, "--interactive-rtc")
+	}
+	adaptive := s.opt.Adaptive && s.opt.Transport == "rtc"
+	if adaptive {
+		args = append(args, "--rate-feedback")
+		if s.opt.LowDelay {
+			args = append(args, "--adaptive-size")
+			if s.opt.StableDetail {
+				args = append(args, "--steady-detail")
+			}
+		}
+	}
+	c := exec.Command(appBin(), args...)
+	c.Stderr = os.Stderr
+	out, e := c.StdoutPipe()
+	if e != nil {
+		return e
+	}
+	in, e := c.StdinPipe()
+	if e != nil {
+		_ = out.Close()
+		return e
+	}
+	if e = c.Start(); e != nil {
+		_ = out.Close()
+		_ = in.Close()
+		return e
+	}
+	shutdown, exited := make(chan struct{}), make(chan struct{})
+	defer func() {
+		close(shutdown)
+		_ = c.Wait()
+		close(exited)
+	}()
+	go func() {
+		select {
+		case <-s.ctx.Done():
+		case <-shutdown:
+		}
+		// Arm the deadline before closing a potentially blocked pipe.
+		// Swift releases its own held keys/buttons on EOF.
+		deadline := time.AfterFunc(500*time.Millisecond, func() { _ = c.Process.Kill() })
+		_ = in.Close()
+		<-exited
+		deadline.Stop()
+	}()
+	enc := json.NewEncoder(in)
+	events := newNativeInput(s.close)
+	s.setInput(events.push)
+	go events.run(s.ctx, func(ev Event) error { return enc.Encode(ev) })
+	s.encoder.Store("VideoToolbox")
+	header := make([]byte, 8)
+	if adaptive {
+		header = make([]byte, 12)
+	}
+	var b []byte
+	for {
+		if _, e = io.ReadFull(out, header[:]); e != nil {
+			return e
+		}
+		n := binary.BigEndian.Uint32(header[:4])
+		pts := binary.BigEndian.Uint32(header[4:])
+		if adaptive {
+			if !s.videoFeedback(binary.BigEndian.Uint32(header[8:])) {
+				return errors.New("invalid encoder rate or dimensions")
+			}
+		}
+		if n < 4 || n > 16<<20 {
+			return errors.New("invalid AVC frame")
+		}
+		if uint32(cap(b)) < n {
+			b = make([]byte, n)
+		}
+		b = b[:n]
+		if _, e = io.ReadFull(out, b); e != nil {
+			return e
+		}
+		if e = emit(b, pts); e != nil {
+			return e
+		}
+	}
+}
+
+func extension(bool) error { return errors.New("请先在 Mac 系统设置中启用扩展显示器") }

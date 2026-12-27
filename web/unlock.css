@@ -1,0 +1,113 @@
+.wake {
+  --wake-blue: #1a63c7;
+  color: #15171d;
+}
+.wake-hero {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  min-height: 105px;
+  padding: 12px 18px;
+  border: 1px solid #ffffffbd;
+  border-radius: 22px;
+  background: linear-gradient(125deg, #e7effff0, #f7f2ffbd 62%, #fff6f8c9);
+  box-shadow: var(--rim), 0 3px 10px #213e6908;
+}
+.wake-hero img {
+  width: min(38%, 128px);
+  height: 86px;
+  object-fit: contain;
+}
+.wake-hero b { font-size: 20px; letter-spacing: -.45px }
+.wake-hero small, .wake label small {
+  display: block;
+  color: #596274;
+  font-size: 12px;
+  font-weight: 450;
+  margin-top: 5px;
+}
+.wake-status, .wake-alt, .wake-confirm, .wake label[for=wakePIN], .wake-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.wake-status {
+  margin: 20px 0 6px;
+  font-size: 16px;
+}
+.wake-status .ico { color: var(--wake-blue) }
+.wake-status.warn, .wake-status.warn .ico { color: #a74c18 }
+.wake-status .spin { width: 16px; height: 16px }
+.wake p {
+  margin: 4px 0 13px;
+  color: #596174;
+  line-height: 1.6;
+  font-size: 14px;
+}
+.wake label { font-size: 14px; font-weight: 590 }
+.wake label[for=wakePIN] { justify-content: space-between }
+.wake label small { margin: 0 }
+#wakePIN, #wakeBot {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: 48px;
+  border-radius: 15px;
+  outline: none;
+  padding: 0 15px;
+  margin: 9px 0;
+  background: #ffffffde;
+  color: var(--ink);
+  border: 1px solid #25365922;
+  box-shadow: inset 0 2px 4px #1c315205;
+  font: inherit;
+  font-size: 16px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#wakePIN { letter-spacing: .35em; font-size: 20px }
+#wakePIN::placeholder { letter-spacing: 0; font-size: 15px }
+#wakePIN:focus, #wakeBot:focus { border-color: #186fe0; box-shadow: 0 0 0 3px #0064df16 }
+.wake .wake-confirm {
+  margin: 6px 0;
+  padding: 6px 0;
+  min-height: 44px;
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+}
+#wakeConfirm { flex-shrink: 0; margin: 0 }
+#wakeConfirm:checked { background: #1375e9 }
+#wakeRisk { display: block; font-size: 12.5px; color: #69616a; line-height: 1.55 }
+.wake .btn:disabled { opacity: .42; cursor: default; transform: none }
+.wake-alt {
+  justify-content: center;
+  border-top: 1px solid #29335212;
+  margin-top: 16px;
+  padding-top: 7px;
+}
+.wake-link, .wake-edit {
+  color: var(--wake-blue);
+  font-size: 13px;
+  font-weight: 520;
+  min-height: 41px;
+  background: none;
+  border: 0;
+  overflow-wrap: anywhere;
+  padding: 5px;
+}
+.wake-edit { flex-shrink: 0; color: #5f6a7d }
+.wake-network { margin: 10px auto 0 }
+.wake-network + .wake-alt { margin-top: 3px }
+.wake-jump a { width: 100%; text-decoration: none }
+@media (max-width: 420px), (max-height: 660px) {
+  .wake-hero { min-height: 70px; padding: 6px 14px; gap: 12px }
+  .wake-hero img { height: 64px; width: 90px }
+  .wake-status { margin-top: 13px }
+  .wake p { margin-bottom: 10px }
+  .wake-alt { margin-top: 11px }
+}
+@media (max-height: 480px) {
+  .wake-hero { display: none }
+  .wake-status { margin-top: 5px }
+}

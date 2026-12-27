@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs>
+<linearGradient id="bevel" x2=".7" y2="1"><stop stop-color="#57575c"/><stop offset=".28" stop-color="#1b1c21"/><stop offset=".72" stop-color="#09090c"/><stop offset="1" stop-color="#38383d"/></linearGradient>
+<radialGradient id="black" cx=".27" cy="0" r="1.15"><stop stop-color="#1a1a20"/><stop offset=".44" stop-color="#0c0c10"/><stop offset="1" stop-color="#060609"/></radialGradient>
+<linearGradient id="silver" x1=".18" y1=".03" x2=".73" y2="1"><stop stop-color="#fff"/><stop offset=".26" stop-color="#f9f9fc"/><stop offset=".68" stop-color="#e4e5e9"/><stop offset="1" stop-color="#c4c6cd"/></linearGradient>
+<linearGradient id="inner" x1=".3" y1=".05" x2=".82" y2="1"><stop stop-color="#eeeef2"/><stop offset=".4" stop-color="#fff"/><stop offset=".89" stop-color="#dadce1"/></linearGradient>
+<radialGradient id="pearl" cx=".32" cy=".18" r=".85"><stop stop-color="white"/><stop offset=".6" stop-color="#fafafa"/><stop offset="1" stop-color="#dadbe0"/></radialGradient>
+<path id="shape" d="M256 1C370 1 427 1 469 43S511 142 511 256 511 427 469 469 370 511 256 511 85 511 43 469 1 370 1 256 1 85 43 43 142 1 256 1Z"/>
+</defs>
+<use href="#shape" fill="url(#bevel)"/><use href="#shape" transform="translate(4 5) scale(.984)" fill="url(#black)"/>
+<g fill="none" stroke-width="42"><path d="M316 117A152 152 0 1 0 407 240" stroke="#08080d" transform="translate(0 5)"/><path d="M316 117A152 152 0 1 0 407 240" stroke="url(#silver)"/>
+<path d="M178 218V259A78 78 0 0 0 334 259V218" stroke="url(#inner)" stroke-linecap="round" stroke-width="41"/></g>
+<circle cx="372" cy="153" r="31" fill="url(#pearl)"/></svg>
