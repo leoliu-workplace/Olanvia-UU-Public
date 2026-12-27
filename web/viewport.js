@@ -17,13 +17,14 @@ function applyViewport() {
   const v = window.visualViewport
   if (v && Math.abs(v.scale - 1) > 0.04) return
   const h = Math.round(v?.height || window.innerHeight),
-    top = Math.max(0, Math.round(v?.offsetTop || 0))
+    top = Math.max(0, Math.round(v?.pageTop ?? v?.offsetTop ?? 0))
   if (h <= 0) return
   root.style.setProperty('--visible-height', h + 'px')
   root.style.setProperty('--visible-top', top + 'px')
   const focused = document.activeElement
   if (['pin', 'message', 'wakePIN', 'wakeBot'].includes(focused?.id))
     focused.scrollIntoView({ block: 'nearest' })
+  if (typeof layoutKeyboard === 'function' && !$('#keys').hidden) layoutKeyboard(h)
   if (typeof resizeScreen === 'function' && live) resizeScreen()
   if (typeof updateFitPreview === 'function' && modal === 'screens') updateFitPreview()
 }

@@ -109,8 +109,7 @@ nav {
   right: calc(var(--sar) + 13px);
   max-height: calc(100% - var(--sat) - var(--sab) - 156px);
 }
-#dock,
-#keys {
+#dock {
   bottom: calc(var(--sab) + 12px);
   max-width: calc(100% - var(--sal) - var(--sar) - 16px);
 }
@@ -121,12 +120,6 @@ nav {
 #viewer.typing #dock {
   display: none;
 }
-#viewer.typing #keys {
-  bottom: calc(var(--sab) + 6px);
-}
-#viewer.typing #stage {
-  bottom: calc(var(--sab) + 64px);
-}
 #viewer.typing #liveTop,
 #viewer.typing #stats {
   display: none;
@@ -136,12 +129,6 @@ nav {
 }
 #viewer.immersive:not(.typing) #stage {
   bottom: var(--sab);
-}
-#keys button {
-  min-height: 40px;
-}
-#keys {
-  touch-action: pan-x;
 }
 #liveTop button {
   min-height: 42px;

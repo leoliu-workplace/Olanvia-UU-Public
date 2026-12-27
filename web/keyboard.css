@@ -1,0 +1,293 @@
+/* The dismiss button and the group selector never enter the scroll rail. */
+#viewer.typing {
+  --key-height: 108px;
+  --key-bottom: calc(var(--sab) + 7px);
+}
+#viewer.typing.soft-keys {
+  --key-bottom: 5px;
+}
+#viewer.typing.compact-keys {
+  --key-height: 58px;
+}
+#viewer.typing #stage {
+  bottom: calc(var(--key-bottom) + var(--key-height) + 5px);
+}
+#viewer.typing #keys {
+  position: absolute;
+  z-index: 4;
+  inset: auto calc(var(--sar) + 8px) var(--key-bottom) calc(var(--sal) + 8px);
+  width: auto;
+  max-width: 820px;
+  height: var(--key-height);
+  margin-inline: auto;
+  padding: 6px;
+  transform: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: 44px 44px;
+  grid-template-areas: "groups mode close" "rail rail rail";
+  align-items: center;
+  gap: 6px 8px;
+  overflow: hidden;
+  border-radius: 23px;
+  touch-action: manipulation;
+  box-shadow: inset 0 1px 0 #ffffff30, inset 0 -1px 0 #ffffff10, 0 4px 16px #00000030;
+}
+#keyGroups {
+  grid-area: groups;
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  width: min(100%, 324px);
+  height: 40px;
+  min-width: 0;
+  padding: 3px;
+  border-radius: 20px;
+  background: #080c154d;
+  box-shadow: inset 0 0 0 1px #ffffff0c;
+}
+#keys #keyGroups button {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border-radius: 20px;
+  background: transparent;
+  color: #d3d9e4;
+  font-size: 13px;
+  font-weight: 500;
+  position: relative;
+  isolation: isolate;
+}
+#keys #keyGroups [aria-pressed="true"] {
+  color: #fff;
+  font-weight: 650;
+}
+#keyGroups [aria-pressed="true"]::before {
+  content: '';
+  position: absolute;
+  inset: 5px 0;
+  z-index: -1;
+  background: linear-gradient(160deg, #ffffff3a, #ffffff23);
+  border-radius: 17px;
+  box-shadow: inset 0 1px 0 #ffffff30, 0 1px 3px #0002;
+}
+#keys #keyHide {
+  grid-area: close;
+  width: auto;
+  min-height: 44px;
+  gap: 4px;
+  padding: 0 14px 0 10px;
+  background: linear-gradient(150deg, #fff, #e6ecf6);
+  border-radius: 24px;
+  color: #121927;
+  font-weight: 650;
+  font-size: 14px;
+  box-shadow: 0 1px 5px #0002;
+}
+#keyHide .ico {
+  stroke-width: 2.35;
+}
+#keys #keyMode {
+  grid-area: mode;
+  min-width: 74px;
+  height: 44px;
+  padding: 0 11px;
+  border-radius: 22px;
+  font-size: 13px;
+  font-weight: 550;
+  gap: 0;
+  background: #ffffff14;
+  color: #e4ebf6;
+  box-shadow: inset 0 0 0 1px #ffffff1a;
+}
+#viewer.pc-keys #keyMode {
+  background: #314d71;
+  color: #f0f6ff;
+}
+#keyRail {
+  grid-area: rail;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  border-radius: 15px;
+}
+#keyRail::-webkit-scrollbar {
+  display: none;
+}
+#keyRail.more-left {
+  --fade-left: transparent 0, black 13px;
+}
+#keyRail.more-right {
+  --fade-right: black calc(100% - 16px), transparent 100%;
+}
+#keyRail:is(.more-left, .more-right) {
+  -webkit-mask-image: linear-gradient(to right, var(--fade-left, black 0), var(--fade-right, black 100%));
+  mask-image: linear-gradient(to right, var(--fade-left, black 0), var(--fade-right, black 100%));
+}
+#keyRow {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  gap: 4px;
+}
+#keys #keyRow button {
+  flex: 1 0 auto;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 13px;
+  padding: 0 6px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(160deg, #ffffff20, #ffffff12);
+  box-shadow: inset 0 1px 0 #ffffff17;
+  touch-action: pan-x;
+}
+#keys #keyRow button.symbol-key {
+  font-size: 20px;
+  font-weight: 400;
+}
+#keys #keyRow .held,
+#keys #pcKeys .held {
+  background: #c9dfff;
+  color: #102b50;
+}
+#keys #keyRow [data-do="key:Enter"],
+#keys #pcKeys [data-do="key:Enter"] {
+  color: #e1edff;
+  background: linear-gradient(155deg,#55729a,#354d75);
+  font-size: 13px;
+  font-weight: 600;
+}
+#keys #keyRow .quick-key {
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.14;
+  font-size: 13px;
+}
+#keyRow small {
+  color: #cad2e0;
+  font-size: 10px;
+  letter-spacing: .15px;
+}
+#keys #keyRow button:active {
+  background: #ffffff38;
+}
+#viewer.typing #ime {
+  inset: auto auto var(--key-bottom) 45%;
+  width: 1px;
+  height: 16px;
+  padding: 0;
+  caret-color: transparent;
+}
+#viewer.compact-keys #keys {
+  grid-template-columns: clamp(156px, 23%, 200px) minmax(72px, 1fr) auto auto;
+  grid-template-rows: 44px;
+  grid-template-areas: "groups rail mode close";
+  border-radius: 22px;
+}
+#viewer.compact-keys #keyGroups {
+  width: 100%;
+}
+/* In computer mode the in-page key grid replaces the system keyboard.
+   Keep the first two rows reachable throughout native keyboard animation. */
+#viewer.typing.pc-keys {
+  --pc-height: clamp(0px, min(calc(var(--visible-height) * .42), calc(var(--visible-height) - 174px)), 254px);
+  --key-height: calc(114px + var(--pc-height));
+}
+#viewer.typing.pc-keys #keys {
+  grid-template-areas: "groups mode close" "rail rail rail" "matrix matrix matrix";
+  grid-template-rows: 44px 44px minmax(0,1fr);
+}
+#viewer.typing.compact-keys.pc-keys {
+  --pc-height: clamp(0px, min(calc(var(--visible-height) * .46), calc(var(--visible-height) - 104px)), 232px);
+  --key-height: calc(64px + var(--pc-height));
+}
+#viewer.typing.compact-keys.pc-keys #keys {
+  grid-template-areas: "groups rail mode close" "matrix matrix matrix matrix";
+  grid-template-rows: 44px minmax(0,1fr);
+}
+#pcKeys {
+  grid-area: matrix;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  gap: 5px;
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+}
+#pcKeys > div {
+  display: flex;
+  gap: 4px;
+  min-height: 0;
+}
+#pcKeys > div:nth-child(3) {
+  margin-inline: 5%;
+}
+#pcKeys button {
+  min-width: 0;
+  flex: 1 1 0;
+  border-radius: 10px;
+  font-size: 17px;
+  line-height: 1;
+  font-weight: 500;
+  background: linear-gradient(158deg, #ffffff34, #ffffff21);
+  box-shadow: 0 1px 1px #060b1380, inset 0 1px 0 #ffffff1c;
+}
+#pcKeys .pc-wide,
+#pcKeys [data-do="key:symbols"] {
+  flex-grow: 1.55;
+  font-size: 14px;
+  background: #13192675;
+}
+#pcKeys .pc-space {
+  flex-grow: 4.1;
+  font-size: 13px;
+}
+#pcKeys .symbol-key,
+#pcKeys [data-do="key:Backspace"] {
+  font-size: 18px;
+}
+#keys #pcKeys button:active {
+  background: #f2f7ff;
+  color: #182334;
+}
+@media (max-width: 420px) {
+  #keyMode .mode-suffix {
+    display: none;
+  }
+  #keys #keyMode {
+    min-width: 55px;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 380px) {
+  #keyHide .hide-suffix {
+    display: none;
+  }
+  #keys #keyHide {
+    padding-inline: 8px 12px;
+  }
+  #keys #keyGroups button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 590px) {
+  #viewer.compact-keys #keys {
+    grid-template-columns: minmax(0, 1.6fr) minmax(44px, 1fr) auto auto;
+    gap: 4px;
+  }
+  .compact-keys #keyHide .hide-suffix {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #keys button {
+    transition: none;
+  }
+}

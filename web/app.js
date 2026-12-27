@@ -242,7 +242,7 @@ function settings() {
  ${data.KeyWake === false ? '' : shortcut('boot', 'lock-keyhole', 'Mac 开机解锁', 'KeyWake · 首次登录与备用方式')}
  ${shortcut('install', 'smartphone', '添加到主屏幕', 'iPhone 与 iPad')}${shortcut('network', 'network', '连接与安全', 'Tailscale · ' + (prefs.transport === 'auto' ? '自动选择' : prefs.transport === 'rtc' ? 'WebRTC' : '兼容模式'))}
  ${data.Local ? shortcut('pairing', 'qr-code', '手机配对', '用 iPhone 扫描二维码') + shortcut(mine.Paused ? 'resume' : 'pause', 'power', '允许远程访问本机', mine.Paused ? '已暂停，点击恢复' : '已开启，点击暂停') + shortcut('revoke', 'unlink', '撤销手机配对', '使通过本入口配对的设备重新验证') : shortcut('logout', 'log-out', '取消此设备配对', '下次连接需要重新验证')}
- </div><div class="foot">Olanvia UU · 0.4.3</div>`
+ </div><div class="foot">Olanvia UU · 0.4.4</div>`
 }
 function render() {
   if (locked) {
@@ -332,6 +332,7 @@ async function pair(PIN) {
 }
 function dialog(title, content, type = '') {
   if (modal === 'boot' && type !== 'boot') wakeUI.dispose()
+  if (!$('#keys').hidden) closeKeyboard()
   if (live?.ready && !live.view && (live.remoteKeys?.size || mods.size || mouseHeld || touches.size)) release()
   modal = type
   $('#sheet').innerHTML =
@@ -387,7 +388,7 @@ function quality() {
 function cursorOption() {
   return (
     toggle('localCursor', '本地指针') +
-    '<p>优先即时显示鼠标。Windows 和 Mac 扩展屏都支持独立同步主机指针。Mac 暂用标准箭头，需要显示应用的自定义光标时可关闭并重连。</p>'
+    '<p>指针跟随被控电脑。Mac 使用黑色白边箭头，Windows 使用白色黑边箭头。扩展屏支持独立同步。需要查看应用自定义光标时，可关闭并重连。</p>'
   )
 }
 function touch() {
@@ -396,7 +397,9 @@ function touch() {
     `${choices('mode', [
       ['touch', '触屏模式'],
       ['pad', '触控板模式'],
-    ])}<p>${prefs.mode === 'touch' ? '轻点目标直接点击，按住后移动可拖拽。' : '单指滑动移动光标，轻点左键，按住后移动可拖拽。'}长按后松开为右键。双指滑动滚屏，双指捏合缩放，放大后用双指平移。</p>${cursorOption()}${toggle('remap', '跨系统映射 Ctrl 与 ⌘')}${action('close', '完成', 'btn full')}`,
+    ])}<p>${prefs.mode === 'touch' ? '轻点目标直接点击，按住后移动可拖拽。' : '单指滑动移动光标，轻点左键，按住后移动可拖拽。'}长按后松开为右键。双指滑动滚屏，双指捏合缩放，放大后用双指平移。</p>
+    <p>点「键盘」可切换输入法和电脑键盘。点右侧「收起键盘」返回画面，蓝色「回车」发给远端。「快捷」使用远端电脑的剪贴板。</p>
+    ${cursorOption()}${toggle('remap', '跨系统映射 Ctrl 与 ⌘')}${action('close', '完成', 'btn full')}`,
     'touch',
   )
 }

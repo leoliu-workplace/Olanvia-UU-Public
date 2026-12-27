@@ -14,20 +14,22 @@
     <link rel="icon" href="mark.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="touch.png" />
     <link rel="manifest" href="app.webmanifest" />
-    <link rel="stylesheet" href="style.css?v=2026.12.27-26" />
-    <link rel="stylesheet" href="viewer.css?v=2026.12.27-26" />
-    <link rel="stylesheet" href="mobile.css?v=2026.12.27-26" />
-    <link rel="stylesheet" href="glass.css?v=2026.12.27-26" />
-    <link rel="stylesheet" href="unlock.css?v=2026.12.27-26" />
-    <script defer src="report.js?v=2026.12.27-26"></script>
-    <script defer src="timing.js?v=2026.12.27-26"></script>
-    <script defer src="app.js?v=2026.12.27-26"></script>
-    <script defer src="unlock.js?v=2026.12.27-26"></script>
-    <script defer src="panels.js?v=2026.12.27-26"></script>
-    <script defer src="pointer.js?v=2026.12.27-26"></script>
-    <script defer src="cross.js?v=2026.12.27-26"></script>
-    <script defer src="viewport.js?v=2026.12.27-26"></script>
-    <script defer src="viewer.js?v=2026.12.27-26"></script>
+    <link rel="stylesheet" href="style.css?v=2026.12.27-27" />
+    <link rel="stylesheet" href="viewer.css?v=2026.12.27-27" />
+    <link rel="stylesheet" href="mobile.css?v=2026.12.27-27" />
+    <link rel="stylesheet" href="glass.css?v=2026.12.27-27" />
+    <link rel="stylesheet" href="unlock.css?v=2026.12.27-27" />
+    <link rel="stylesheet" href="keyboard.css?v=2026.12.27-27" />
+    <script defer src="report.js?v=2026.12.27-27"></script>
+    <script defer src="timing.js?v=2026.12.27-27"></script>
+    <script defer src="app.js?v=2026.12.27-27"></script>
+    <script defer src="unlock.js?v=2026.12.27-27"></script>
+    <script defer src="panels.js?v=2026.12.27-27"></script>
+    <script defer src="pointer.js?v=2026.12.27-27"></script>
+    <script defer src="cross.js?v=2026.12.27-27"></script>
+    <script defer src="viewport.js?v=2026.12.27-27"></script>
+    <script defer src="viewer.js?v=2026.12.27-27"></script>
+    <script defer src="keyboard.js?v=2026.12.27-27"></script>
   </head>
   <body>
     <div id="shell">
@@ -57,7 +59,7 @@
       <div id="stage">
         <video id="screen" playsinline autoplay muted disablepictureinpicture></video
         ><canvas id="canvas" hidden></canvas>
-        <div id="cursor" hidden></div>
+        <div id="cursor" hidden aria-hidden="true"></div>
       </div>
       <div id="liveTop">
         <button data-do="leave" aria-label="退出远程" class="glass">
@@ -67,12 +69,25 @@
       <div id="waiting"></div>
       <div id="stats" class="glass" hidden></div>
       <div id="dock" class="glass"></div>
-      <div id="keys" class="glass" hidden></div>
+      <div id="keys" class="glass" hidden role="group" aria-label="远程键盘">
+        <div id="keyGroups" role="group" aria-label="按键分组"></div>
+        <button type="button" id="keyMode" data-do="keyMode" aria-label="切换到电脑键盘">电脑键盘</button>
+        <div id="keyRail"><div id="keyRow"></div></div>
+        <div id="pcKeys" role="group" aria-label="电脑按键" hidden></div>
+        <button type="button" id="keyHide" data-do="keyHide" aria-label="收起键盘，返回远控">
+          <svg class="ico" width="18" height="18" aria-hidden="true"><use href="icons.svg#chevron-down"/></svg>
+          <span>收起<span class="hide-suffix">键盘</span></span>
+        </button>
+      </div>
       <input
         id="ime"
         type="text"
         autocomplete="off"
         autocapitalize="off"
+        autocorrect="off"
+        enterkeyhint="enter"
+        tabindex="-1"
+        readonly
         spellcheck="false"
         inputmode="text"
         aria-label="远程文字输入"

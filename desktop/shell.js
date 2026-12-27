@@ -77,7 +77,7 @@
           e.stopImmediatePropagation()
           e.preventDefault()
           if (e.type === 'keydown' && !e.repeat) post('close')
-        } else if (e.code === 'Escape' && document.fullscreenElement &&
+        } else if (e.code === 'Escape' && document.fullscreenElement && !document.querySelector('#viewer.typing') &&
                    !document.pointerLockElement && !document.querySelector('#crossHint')) {
           e.stopImmediatePropagation()
           if (e.type === 'keydown') document.exitFullscreen().catch(() => {})

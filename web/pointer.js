@@ -132,7 +132,16 @@ function send(e) {
   }
   transmit(s, channel(s), JSON.stringify(e))
 }
+// The native CSS cursor, pointer-lock overlay, touch cursor and remote
+// display use the very same art. Padding belongs outside the hit point.
+const arrowHot = [3, 3]
+function positionPointer(el, r, point, hot) {
+  el.style.transform = 'translate3d(' + (r.leftInStage + r.width * point.x - hot[0]) + 'px,' +
+    (r.topInStage + r.height * point.y - hot[1]) + 'px,0)'
+}
 function paintPointer(s) {
+  const os = s.d?.ID === 'win' ? 'win' : 'mac'
+  if (stage.dataset.pointerOs !== os) stage.dataset.pointerOs = os
   if (s.cross?.mode) {
     stage.classList.remove('local-pointer')
     touchCursor.hidden = s.cross.side || !s.localCursor
@@ -142,9 +151,8 @@ function paintPointer(s) {
   // The OS cursor stays on the hardware cursor path, independent of the video.
   const remote = s.panelCursor && s.remotePoint && !document.hidden
   stage.classList.toggle('local-pointer', !!s.localCursor && !s.view && (!s.panelCursor || s.mouse))
-  touchCursor.hidden =
-    !!remote || s.view || s.mouse || (s.panelCursor ? !s.touchActive :
-      !(s.localCursor ? s.touchActive || prefs.mode === 'pad' : prefs.mode === 'pad'))
+  touchCursor.hidden = !!remote || s.view || s.mouse || !s.localCursor ||
+    !(s.touchActive || (!s.panelCursor && prefs.mode === 'pad'))
   if (s.panelCursor) drawPanelPoint(s)
   updateCursor()
 }
@@ -159,7 +167,7 @@ function useMouse() {
 // Host to receiver only. The shape index selects a local glyph. No image,
 // SVG path, global screen position or input event is accepted from the peer.
 const panelGlyphs = [
-  '', 'M2 2L20 15L12 15L16 22L12 24L8 17L2 22Z',
+  '', 'arrow',
   'M8 2H16M12 2V22M8 22H16', 'M12 1V23M1 12H23',
   'M2 12H22M7 7L2 12L7 17M17 7L22 12L17 17',
   'M12 2V22M7 7L12 2L17 7M7 17L12 22L17 17',
@@ -186,17 +194,27 @@ function drawPanelPoint(s) {
   const el = s.panelTip
   if (s.glyph !== p.shape) {
     s.glyph = p.shape
-    const arrow = p.shape === 1 || p.shape === 12, hand = p.shape === 9
-    s.hot = arrow ? [2, 2] : hand ? [8, 3] : [12, 12]
-    const path = panelGlyphs[p.shape]
-    const fill = arrow || hand ? '#181b22' : 'none'
-    el.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="' + fill +
-      '" stroke-linejoin="round" stroke-linecap="round"><path d="' + path +
-      '" stroke="white" stroke-width="3.8"/><path d="' + path + '" stroke="#171b22" stroke-width="1.7"/></svg>'
+    const windows = s.d.ID === 'win'
+    const waiting = windows && (p.shape === 11 || p.shape === 12)
+    const arrow = p.shape === 1 || (windows && p.shape === 12)
+    el.classList.toggle('arrow', arrow)
+    el.classList.toggle('waiting', waiting)
+    if (arrow || waiting) {
+      s.hot = arrow ? arrowHot : [9, 9]
+      el.replaceChildren()
+    } else {
+      const busy = p.shape === 12, hand = p.shape === 9
+      s.hot = busy ? [2, 2] : hand ? [8, 3] : [12, 12]
+      const path = panelGlyphs[p.shape]
+      const fill = busy || hand ? (windows ? '#fff' : '#101114') : 'none'
+      const outline = windows && (hand || busy) ? 1.2 : 1.7
+      el.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="' + fill +
+        '" stroke-linejoin="round" stroke-linecap="round"><path d="' + path +
+        '" stroke="white" stroke-width="3.6"/><path d="' + path + '" stroke="#101114" stroke-width="' + outline + '"/></svg>'
+    }
   }
   el.hidden = false
-  el.style.transform = 'translate3d(' + (r.leftInStage + r.width * p.x - s.hot[0]) + 'px,' +
-    (r.topInStage + r.height * p.y - s.hot[1]) + 'px,0)'
+  positionPointer(el, r, p, s.hot)
 }
 function panelMessage(s, data) {
   if (live !== s || !s.panelCursor || !(data instanceof ArrayBuffer) || data.byteLength !== 10) return

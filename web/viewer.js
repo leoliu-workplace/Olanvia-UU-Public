@@ -55,6 +55,7 @@ $('[data-icon]').innerHTML = icon('arrow-left', 18)
 function release() {
   send({ t: 'release' })
   mods.clear()
+  if (!$('#keys').hidden) resetKeyboardKeys()
   touches.clear()
   gesture = null
   mouseHeld = false
@@ -961,6 +962,7 @@ async function disconnect(restart = false) {
   send({ t: 'bye' })
   live = null
   stage.classList.remove('local-pointer')
+  delete stage.dataset.pointerOs
   touchCursor.hidden = true
   clearTimeout(s.panelExpiry)
   s.panelTip?.remove()
@@ -980,10 +982,7 @@ async function disconnect(restart = false) {
   if (s.decoder && s.decoder.state !== 'closed') s.decoder.close()
   canvas.width = 1
   canvas.height = 1
-  ime.blur()
-  ime.value = ''
-  $('#viewer').classList.remove('typing')
-  $('#keys').hidden = true
+  if (!$('#keys').hidden) closeKeyboard(false)
   hideDialog()
   if (!restart) finishViewer(s)
   if (s.id) {
@@ -1062,9 +1061,7 @@ function rect() {
 }
 function updateCursor() {
   if (touchCursor.hidden || !live?.bounds) return
-  const r = live.bounds
-  touchCursor.style.transform =
-    'translate3d(' + (r.leftInStage + r.width * pos.x) + 'px,' + (r.topInStage + r.height * pos.y) + 'px,0)'
+  positionPointer(touchCursor, live.bounds, pos, arrowHot)
 }
 function absolute(x, y, allow = false) {
   const r = rect(),
@@ -1075,7 +1072,9 @@ function absolute(x, y, allow = false) {
   return true
 }
 function mouseButton(down, b = 0) {
+  if (down && mods.size) keyClickModifiers(true, b)
   send({ t: 'button', ...pos, b, down, ...(live?.cross?.side ? {side:true} : {}) })
+  if (!down && !$('#keys').hidden) keyClickModifiers(false, b)
 }
 function move() {
   send({ t: 'move', ...pos, ...(live?.cross?.side ? {side:true} : {}) })
@@ -1083,13 +1082,6 @@ function move() {
 }
 function key(code, down) {
   send({ t: 'key', code, down })
-}
-function tapKey(c) {
-  key(c, true)
-  key(c, false)
-  for (const k of mods) key(k, false)
-  mods.clear()
-  drawKeys()
 }
 let touches = new Map(),
   gesture = null,
@@ -1234,25 +1226,6 @@ stage.onwheel = (e) => {
   if (!live || live.view) return
   send({ t: 'wheel', dx: clamp(e.deltaX, -2000, 2000), dy: clamp(e.deltaY, -2000, 2000) })
 }
-function drawKeys() {
-  const list = [
-    ['Escape', 'Esc'],
-    ['ControlLeft', 'Ctrl'],
-    ['AltLeft', 'Alt'],
-    ['MetaLeft', live?.d.ID === 'mac' ? '⌘' : 'Win'],
-    ['ShiftLeft', 'Shift'],
-    ['Tab', 'Tab'],
-    ['ArrowLeft', '←'],
-    ['ArrowUp', '↑'],
-    ['ArrowDown', '↓'],
-    ['ArrowRight', '→'],
-    ['Backspace', '⌫'],
-    ['Enter', '↵'],
-  ]
-  $('#keys').innerHTML =
-    list.map(([k, l]) => action('key:' + k, l, mods.has(k) ? 'held' : '')).join('') +
-    action('keyboard', icon('x', 17))
-}
 function mapped(code) {
   if (prefs.remap && live.d.ID === 'mac' && !/Mac|iPhone|iPad/.test(navigator.platform))
     return code.replace(/^Control/, 'Meta').replace(/^Meta/, 'Control')
@@ -1275,6 +1248,7 @@ for (const type of ['keydown', 'keyup'])
     if (
       !live?.ready ||
       live.view ||
+      !$('#keys').hidden ||
       e.defaultPrevented ||
       (e.repeat && !live.remoteKeys?.has(e.code)) ||
       !$('#backdrop').hidden ||
@@ -1291,27 +1265,8 @@ for (const type of ['keydown', 'keyup'])
     live.remoteKeys.set(e.code, code)
     key(code, true)
   })
-ime.addEventListener('keydown', (e) => {
-  if (!e.isComposing && ['Backspace', 'Enter'].includes(e.code)) {
-    e.preventDefault()
-    tapKey(e.code)
-  }
-})
-ime.addEventListener('input', (e) => {
-  if (e.isComposing) return
-  const text = ime.value
-  ime.value = ''
-  if (!text) return
-  if (mods.size && /^[a-z]$/i.test(text)) tapKey('Key' + text.toUpperCase())
-  else send({ t: 'text', text: text.slice(0, 1000) })
-})
-function moveKeyboard() {
-  $('#viewer').classList.toggle('typing', !$('#keys').hidden)
-  requestLayout()
-}
-// viewport.js coalesces visualViewport, window and ResizeObserver changes
-// into a single frame. moveKeyboard is called when the toolbar changes.
 window.addEventListener('blur', () => {
+  if (!$('#keys').hidden) closeKeyboard(false)
   if (live) { leaveCross(live); release() }
 })
 window.addEventListener('pagehide', () => {
@@ -1329,6 +1284,7 @@ document.addEventListener('visibilitychange', () => {
   live.videoTiming?.reset()
   live.meters = live.videoDelay = null
   if (document.hidden) {
+    if (!$('#keys').hidden) closeKeyboard(false)
     leaveCross(live)
     live.remotePoint = null
     if (live.panelCursor) drawPanelPoint(live)
@@ -1369,30 +1325,19 @@ async function liveAction(a, id) {
       toast(prefs.mode === 'pad' ? '触控板模式' : '触屏模式')
       break
     case 'keyboard':
-      if ($('#keys').hidden) {
-        drawKeys()
-        $('#keys').hidden = false
-        ime.focus({ preventScroll: true })
-        moveKeyboard()
-      } else {
-        $('#keys').hidden = true
-        ime.blur()
-        release()
-        moveKeyboard()
-      }
+      if ($('#keys').hidden) openKeyboard()
+      else closeKeyboard()
       break
+    case 'keyHide':
+      closeKeyboard()
+      break
+    case 'keyMode':
+      switchKeyboardMode()
+      break
+    case 'keyGroup':
+    case 'keyShortcut':
     case 'key':
-      if (/^(Shift|Alt|Meta|Control)/.test(id)) {
-        if (mods.has(id)) {
-          mods.delete(id)
-          key(id, false)
-        } else {
-          mods.add(id)
-          key(id, true)
-        }
-        drawKeys()
-      } else tapKey(id)
-      ime.focus({ preventScroll: true })
+      handleKeyAction(a, id)
       break
     case 'paste':
       dialog(

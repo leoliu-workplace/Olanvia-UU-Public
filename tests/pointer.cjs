@@ -391,7 +391,8 @@ async function check(engine) {
     ])
     const cursor = () =>
       p.evaluate(() => ({ native: getComputedStyle(stage).cursor, overlay: !touchCursor.hidden }))
-    assert.deepEqual(await cursor(), { native: 'default', overlay: false })
+    assert.match((await cursor()).native, /cursor\.svg\?v=mac1.*3 3,\s*default/)
+    assert.equal((await cursor()).overlay, false)
     await p.mouse.move(390, 300)
     await p.mouse.down()
     await p.mouse.move(795, 502, { steps: 16 })

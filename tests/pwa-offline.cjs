@@ -103,8 +103,11 @@ async function run(engine) {
     assert(!files.keys.includes('olanvia-ui-obsolete-fixture'))
     assert(files.keys.includes('unrelated'))
     for (const entry of shell) assert(files.urls.includes(entry),'mismatched HTML and cache version for '+entry)
-    for (const file of ['/','/unlock.js','/app.js','/report.js','/glass.css','/viewer.js','/app.webmanifest'])
+    for (const file of ['/','/unlock.js','/app.js','/report.js','/glass.css','/viewer.js','/keyboard.js','/keyboard.css',
+      '/cursor.svg','/cursor-win.svg','/app.webmanifest'])
       assert(files.files.includes(file),'missing '+file)
+    for (const asset of ['/cursor.svg?v=mac1','/cursor-win.svg?v=win1'])
+      assert(files.urls.includes(asset),'stale cursor asset '+asset)
     assert(!files.files.some(f=>/^\/(api|rpc|stream)/.test(f)))
     offline=true
     await p.reload()
