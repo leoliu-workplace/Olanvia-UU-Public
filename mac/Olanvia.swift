@@ -333,7 +333,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     func start(_ h:Int,_ fps:Int,_ mbps:Int) async throws {
         let list=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
-        guard let display=list.displays.first(where:{$0.displayID==mainID}) else {err("没有主显示器");exit(1)}
+        guard let display=list.displays.first(where:{$0.displayID==mainID}) else {err("所选显示器已断开");exit(1)}
         let filter=SCContentFilter(display:display,excludingWindows:[])
         let config=SCStreamConfiguration()
         let mode=CGDisplayCopyDisplayMode(mainID)
@@ -389,10 +389,12 @@ if mode=="--probe" {
     var panels=[[String:Any]]()
     for id in screens.prefix(Int(count)) {
         let b=CGDisplayBounds(id), m=CGDisplayCopyDisplayMode(id)
+        if b.isEmpty || (id != mainID && CGDisplayIsInMirrorSet(id) != 0) { continue }
         panels.append(["ID":String(id),"Width":m?.pixelWidth ?? Int(b.width),"Height":m?.pixelHeight ?? Int(b.height),
             "Hz":Int(m?.refreshRate ?? 0),"Left":Int(b.minX),"Top":Int(b.minY),"Primary":id==mainID])
     }
-    let state:[String:Any]=["Panels":panels,"screen":CGPreflightScreenCaptureAccess(),"input":AXIsProcessTrusted(),
+    let fallback = CGDisplayModelNumber(mainID) == 0x76697274 && CGDisplayVendorNumber(mainID) == 0x756e6b6e
+    let state:[String:Any]=["Panels":panels,"Headless":fallback,"screen":CGPreflightScreenCaptureAccess(),"input":AXIsProcessTrusted(),
         "width":display?.pixelWidth ?? Int(bounds.width),"height":display?.pixelHeight ?? Int(bounds.height),
         "hz":Int(display?.refreshRate ?? 0)]
     FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject:state)); exit(0)

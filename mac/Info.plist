@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>Olanvia UU</string>
 <key>CFBundleDisplayName</key><string>Olanvia UU</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleVersion</key><string>7</string>
-<key>CFBundleShortVersionString</key><string>0.4.1</string>
+<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>0.4.2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>将你选择的显示器画面传送到已配对的远程设备。</string>

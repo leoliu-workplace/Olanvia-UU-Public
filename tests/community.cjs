@@ -31,7 +31,9 @@ async function test(engine) {
       if(u.pathname==='/api'){
         assert.equal(req.postDataJSON().Action,'list')
         return route.fulfill({json:{Self:ids[0],Local:true,KeyWake:false,Devices:ids.map(id=>({
-          ...devices[id],Online:true,screen:true,input:true,Panels:[],Host:id+'.example.ts.net:9460'
+          ...devices[id],Online:true,screen:true,input:true,Extendable:id==='mac',Headless:id==='mac',
+          Panels:[{ID:'primary',Primary:true,Width:devices[id].width,Height:devices[id].height,Hz:devices[id].hz}],
+          Host:id+'.example.ts.net:9460'
         }))}})
       }
       return route.fulfill({path:path.join(root,u.pathname==='/'?'index.html':u.pathname.slice(1))})
@@ -46,6 +48,16 @@ async function test(engine) {
         assert.equal(await p.locator('.card').count(),group.length)
         assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
         assert.equal(await p.locator('[data-do=boot]').count(),0)
+        assert.equal(await p.locator('.mac .panel-entry').count(),group.includes('mac')?1:0)
+        if (group.includes('mac')) {
+          const entry=p.locator('.mac .panel-entry')
+          assert.match(await entry.innerText(),/创建扩展屏/)
+          await entry.click()
+          const code=group[0]==='mac'?'extend:mac':'extendNow:mac'
+          assert(await p.locator('#sheet [data-do="'+code+'"]').isVisible())
+          assert.match(await p.locator('#sheet').innerText(), /2360 × 1640/)
+          await p.locator('#sheet [data-do="close"]').click()
+        }
         if(process.argv.includes('--preview') && group.length===2 && viewport===desktop && engine===chromium){
           fs.mkdirSync(path.join(__dirname,'output'),{recursive:true})
           await p.screenshot({path:path.join(__dirname,'output','community-preview.png'),animations:'disabled',fullPage:true})

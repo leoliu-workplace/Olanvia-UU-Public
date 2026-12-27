@@ -190,6 +190,29 @@ h1,
 .card-bottom span {
   color: #5f697b;
 }
+.card-bottom .panel-entry {
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 10px;
+  color: #165fbf;
+  text-align: left;
+  line-height: 1.22;
+}
+.panel-entry b {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.panel-entry:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .platform {
   color: #505a6c;
 }

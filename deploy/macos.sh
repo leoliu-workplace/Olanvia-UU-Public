@@ -41,6 +41,7 @@ work="$(mktemp -d "$PWD/dist/build.XXXXXXXX")"
 bundle="$work/Olanvia UU.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$work/icon.iconset"
 xcrun swiftc -swift-version 5 -O mac/Olanvia.swift -o "$bundle/Contents/MacOS/Olanvia"
+xcrun clang -O2 -fobjc-arc -framework Foundation -framework CoreGraphics mac/VirtualDisplay.m -o "$bundle/Contents/MacOS/OlanviaDisplay"
 install -m 755 dist/OlanviaCore "$bundle/Contents/MacOS/OlanviaCore"
 install -m 644 mac/Info.plist "$bundle/Contents/Info.plist"
 for size in 16 32 128 256 512; do
@@ -49,6 +50,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$work/icon.iconset" -o "$bundle/Contents/Resources/AppIcon.icns"
 # A local ad-hoc signature. No keychain identity, Apple account or notarization.
+codesign --force --sign - "$bundle/Contents/MacOS/OlanviaDisplay" 2>/dev/null
 codesign --force --sign - "$bundle/Contents/MacOS/OlanviaCore" 2>/dev/null
 codesign --force --sign - "$bundle" 2>/dev/null
 codesign --verify --strict --deep "$bundle"

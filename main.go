@@ -45,11 +45,13 @@ type Panel struct {
 type Display struct {
 	Panels              []Panel
 	Extendable, Managed bool
-	Screen              bool `json:"screen"`
-	Input               bool `json:"input"`
-	Width               int  `json:"width"`
-	Height              int  `json:"height"`
-	Hz                  int  `json:"hz"`
+	Headless            bool   `json:",omitempty"`
+	ManagedID           string `json:",omitempty"`
+	Screen              bool   `json:"screen"`
+	Input               bool   `json:"input"`
+	Width               int    `json:"width"`
+	Height              int    `json:"height"`
+	Hz                  int    `json:"hz"`
 }
 type Device struct {
 	Machine
@@ -89,14 +91,15 @@ var configDir, binDir string
 var client = &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second}, Timeout: 9 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 var state struct {
 	sync.Mutex
-	active         map[string]*Session
-	reconnectEpoch string
-	paused         bool
-	pin, qr        string
-	until          time.Time
-	failed         int
-	block          time.Time
-	tokens         map[string]int64
+	active                       map[string]*Session
+	lastPrimaryEnd, lastExtraEnd time.Time
+	reconnectEpoch               string
+	paused                       bool
+	pin, qr                      string
+	until                        time.Time
+	failed                       int
+	block                        time.Time
+	tokens                       map[string]int64
 }
 
 func configPath() string {

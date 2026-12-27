@@ -150,6 +150,11 @@ func (s *Session) close() {
 		s.cancel()
 		s.inMu.Unlock()
 		state.Lock()
+		if s.panel.Primary {
+			state.lastPrimaryEnd = time.Now()
+		} else {
+			state.lastExtraEnd = time.Now()
+		}
 		delete(state.active, s.id)
 		state.Unlock()
 		log.Printf("session closed %s", s.opt.Transport)

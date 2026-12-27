@@ -130,6 +130,16 @@ function drawNav() {
     .map(([a, i, t]) => action(a, icon(i, 19) + t, a === tab ? 'active' : ''))
     .join('')
 }
+function panelEntry(d) {
+  const n = d.Panels?.length || 0
+  if (!d.Online || d.Paused || !d.screen || !n || (!d.Extendable && n < 2 && !d.Managed))
+    return '<span>' + icon('monitor', 16) + info(d) + '</span>'
+  const create = n === 1 && !d.Managed
+  const label = create ? '创建扩展屏' : '管理屏幕'
+  return action('screens:' + d.ID,
+    '<b>' + icon(create ? 'plus' : 'screen-share', 15) + label + '</b><span>' + info(d) + '</span>',
+    'panel-entry', label + ' · ' + d.Name)
+}
 function card(d) {
   const mine = local(d),
     ready = d.Online && d.screen && !d.Paused && !d.Busy
@@ -163,7 +173,7 @@ function card(d) {
   <div class="card-body"><div class="platform">${osIcon(d.ID)}${esc(d.OS)}${mine ? '<small>本机</small>' : ''}</div>
   ${action('details:' + d.ID, icon('ellipsis', 22), 'more', '设备详情')}
   <h2>${esc(d.Name)}</h2><div class="state ${!d.Online || d.Paused ? 'gray' : !d.screen || !d.input ? 'amber' : ''}"><i></i>${caption(d)}</div></div>
-  <div class="card-bottom"><span>${icon('monitor', 16)}${info(d)}</span>${action(link, label + icon(boot ? 'lock-keyhole' : mine ? (d.screen && d.input ? 'qr-code' : 'shield-check') : ready ? 'arrow-right' : 'chevron-right', 17), mine ? 'btn pale' : ready ? 'btn' : 'btn light')}</div>
+  <div class="card-bottom">${panelEntry(d)}${action(link, label + icon(boot ? 'lock-keyhole' : mine ? (d.screen && d.input ? 'qr-code' : 'shield-check') : ready ? 'arrow-right' : 'chevron-right', 17), mine ? 'btn pale' : ready ? 'btn' : 'btn light')}</div>
  </article>`
 }
 function shortcut(a, i, title, detail) {
@@ -232,7 +242,7 @@ function settings() {
  ${data.KeyWake === false ? '' : shortcut('boot', 'lock-keyhole', 'Mac 开机解锁', 'KeyWake · 首次登录与备用方式')}
  ${shortcut('install', 'smartphone', '添加到主屏幕', 'iPhone 与 iPad')}${shortcut('network', 'network', '连接与安全', 'Tailscale · ' + (prefs.transport === 'auto' ? '自动选择' : prefs.transport === 'rtc' ? 'WebRTC' : '兼容模式'))}
  ${data.Local ? shortcut('pairing', 'qr-code', '手机配对', '用 iPhone 扫描二维码') + shortcut(mine.Paused ? 'resume' : 'pause', 'power', '允许远程访问本机', mine.Paused ? '已暂停，点击恢复' : '已开启，点击暂停') + shortcut('revoke', 'unlink', '撤销手机配对', '使通过本入口配对的设备重新验证') : shortcut('logout', 'log-out', '取消此设备配对', '下次连接需要重新验证')}
- </div><div class="foot">Olanvia UU · 0.4.1</div>`
+ </div><div class="foot">Olanvia UU · 0.4.2</div>`
 }
 function render() {
   if (locked) {
@@ -526,9 +536,12 @@ async function click(task) {
         if (!current()) break
         const d = device(id)
         const screens = d.Panels?.filter((p) => !p.Primary) || []
-        if (open && !local(d) && d.Managed && screens.length === 1) {
+        const target = d.ManagedID
+          ? screens.find((p) => p.ID === d.ManagedID)
+          : screens.length === 1 ? screens[0] : null
+        if (open && !local(d) && d.Managed && target) {
           hideDialog()
-          await connect(d, onlyView || !!d.Controlled || !d.input, '', profile(), 0, screens[0])
+          await connect(d, onlyView || !!d.Controlled || !d.input, '', profile(), 0, target)
         } else panels(id, onlyView)
       } catch (e) {
         if (!current()) break

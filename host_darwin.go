@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -39,10 +40,23 @@ var lastProbe time.Time
 var current Display
 
 func probe() Display {
+	d := macScreens(false)
+	if owner := macDisplay.Load(); owner != nil {
+		d.Managed, d.ManagedID, d.Headless = true, owner.id, owner.headless
+	}
+	d.Extendable = macDisplayAvailable() && (!d.Headless || (d.Width == 1920 && d.Height == 1080 && d.Hz == 60))
+	return d
+}
+
+func macScreens(force bool) Display {
 	probeLock.Lock()
 	defer probeLock.Unlock()
-	if time.Since(lastProbe) > 3*time.Second {
-		if b, e := exec.Command(appBin(), "--probe").Output(); e == nil {
+	if force || time.Since(lastProbe) > 3*time.Second {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		current = Display{}
+		lastProbe = time.Time{}
+		if b, e := exec.CommandContext(ctx, appBin(), "--probe").Output(); e == nil {
 			var d Display
 			if json.Unmarshal(b, &d) == nil {
 				current = d
@@ -142,5 +156,3 @@ func capture(s *Session, emit videoSink) error {
 		}
 	}
 }
-
-func extension(bool) error { return errors.New("请先在 Mac 系统设置中启用扩展显示器") }
