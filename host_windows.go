@@ -114,13 +114,13 @@ func mouse(flags uint32, data int32) {
 	m := mouseInput{Data: data, Flags: flags}
 	sendInput.Call(1, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m))
 }
-func controller(d Panel) func(Event) {
+func controller(d Panel, side *Panel) func(Event) {
 	move := func(x, y int) { cursor.Call(uintptr(x), uintptr(y)) }
 	write := func(batch []keyboardInput) int {
 		n, _, _ := sendInput.Call(uintptr(len(batch)), uintptr(unsafe.Pointer(&batch[0])), unsafe.Sizeof(batch[0]))
 		return int(n)
 	}
-	return windowsController(d, move, mouse, key, write)
+	return windowsController(d, move, mouse, key, write, side)
 }
 
 // Keep a Unicode scalar and all of its key-up events in one submission.
@@ -164,7 +164,7 @@ func sendUnicodeText(text string, write func([]keyboardInput) int) {
 	flush()
 }
 
-func windowsController(d Panel, move func(int, int), mouse func(uint32, int32), key func(uint16, uint16, uint32), write func([]keyboardInput) int) func(Event) {
+func windowsController(d Panel, move func(int, int), mouse func(uint32, int32), key func(uint16, uint16, uint32), write func([]keyboardInput) int, side ...*Panel) func(Event) {
 	keys := map[uint16]uint32{}
 	buttons := map[int]bool{}
 	down := []uint32{2, 32, 8}
@@ -174,7 +174,14 @@ func windowsController(d Panel, move func(int, int), mouse func(uint32, int32), 
 			if e.T == "button" && !e.Down && !buttons[e.B] {
 				return
 			}
-			move(d.Left+int(e.X*float64(d.Width-1)+0.5), d.Top+int(e.Y*float64(d.Height-1)+0.5))
+			target := d
+			if e.Side {
+				if len(side) != 1 || side[0] == nil {
+					return
+				}
+				target = *side[0]
+			}
+			move(target.Left+int(e.X*float64(target.Width-1)+0.5), target.Top+int(e.Y*float64(target.Height-1)+0.5))
 			if e.T == "button" {
 				if e.Down {
 					buttons[e.B] = true

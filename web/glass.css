@@ -298,6 +298,33 @@ h1,
     var(--rim),
     0 20px 80px #1727442b;
 }
+.fit-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 14px 0 8px;
+  padding: 3px 10px 3px 14px;
+  border-radius: 16px;
+  color: #222c3e;
+  background: #ffffffbb;
+  box-shadow: var(--bubble);
+  font-size: 14px;
+}
+.fit-picker span { flex-shrink: 0; font-weight: 600; }
+.fit-picker select {
+  min-width: 0;
+  max-width: 75%;
+  min-height: 44px;
+  font: inherit;
+  text-align: right;
+  text-overflow: ellipsis;
+  color: #36568d;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+#sheet #fitPreview { margin: 8px 0 15px; font-variant-numeric: tabular-nums; }
 .choices {
   border-radius: 25px;
   background: #dfe4ecaa;

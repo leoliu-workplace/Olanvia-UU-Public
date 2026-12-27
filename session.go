@@ -24,6 +24,9 @@ type Session struct {
 	cancel                         context.CancelFunc
 	opt                            Request
 	panel                          Panel
+	cross                          *Panel // negotiated adjacent desktop, never a client-provided rectangle
+	cursorEvents                   chan panelPoint
+	remoteCursor                   chan panelPoint // optional local forwarding to a display-only viewer
 	id, ticket                     string
 	once                           sync.Once
 	started                        atomic.Bool
@@ -62,6 +65,7 @@ type Event struct {
 	Down      bool    `json:"down"`
 	Seq       uint32  `json:"seq,omitempty"`
 	After     uint32  `json:"after,omitempty"`
+	Side      bool    `json:"side,omitempty"`
 	Rate      int     `json:"rate,omitempty"`
 	urgent    bool    // only set by the local RTCP reader
 	delivered int     // recent transport feedback, never accepted from a client command
@@ -168,7 +172,7 @@ func (s *Session) receiveChannel(b []byte, reply func([]byte), ordered bool) {
 		return
 	}
 	var e Event
-	if len(b) == moveSize && b[0] == moveTag && s.opt.InputVersion == 1 {
+	if len(b) == moveSize && (b[0] == moveTag || b[0] == sideMoveTag) && s.opt.InputVersion == 1 {
 		e = unpackMove(b)
 		if e.Seq == 0 {
 			return
@@ -177,6 +181,10 @@ func (s *Session) receiveChannel(b []byte, reply func([]byte), ordered bool) {
 		return
 	}
 	if !ordered && e.T != "move" {
+		return
+	}
+	if e.Side && (s.cross == nil || s.opt.View || e.Seq == 0 ||
+		(e.T != "move" && e.T != "button")) {
 		return
 	}
 	s.last.Store(time.Now().Unix())
@@ -254,7 +262,7 @@ func start(q Request) Reply {
 	if panel.Hz > 0 {
 		q.FPS = min(panel.Hz, q.FPS)
 	}
-	q.Height = min(q.Height, panel.Height)
+	q.Height = streamHeight(panel, q.Height)
 	if panel.Width*q.Height > 4096*panel.Height {
 		q.Height = 4096 * panel.Height / panel.Width
 	}
@@ -266,6 +274,13 @@ func start(q Request) Reply {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{ctx: ctx, cancel: cancel, id: token(24), opt: q, panel: panel, ticket: token(32)}
+	s.cross = adjacentPanel(d, panel, q)
+	if q.PanelCursor {
+		s.cursorEvents = make(chan panelPoint, 1)
+		if q.View {
+			s.remoteCursor = make(chan panelPoint, 1)
+		}
+	}
 	if q.Timing && q.Transport == "rtc" {
 		s.timing = &frameTiming{epoch: time.Now()}
 	}
@@ -311,7 +326,7 @@ func start(q Request) Reply {
 	}()
 	log.Printf("session %s %dp %dfps %dMbps, view=%v", q.Transport, q.Height, q.FPS, q.Rate, q.View)
 	if q.Transport == "ws" {
-		return Reply{Session: s.id, Ticket: s.ticket, LocalCursor: q.LocalCursor, InputVersion: q.InputVersion, ReconnectEpoch: epoch}
+		return Reply{Session: s.id, Ticket: s.ticket, LocalCursor: q.LocalCursor, InputVersion: q.InputVersion, ReconnectEpoch: epoch, CrossPanel: s.cross}
 	}
 	answer, err := s.rtc(q.SDP)
 	if err != nil {
@@ -319,7 +334,7 @@ func start(q Request) Reply {
 		s.close()
 		return Reply{Error: "WebRTC 协商失败"}
 	}
-	return Reply{Session: s.id, SDP: answer, LocalCursor: q.LocalCursor, PanelCursor: q.PanelCursor, InputVersion: q.InputVersion, ReconnectEpoch: epoch}
+	return Reply{Session: s.id, SDP: answer, LocalCursor: q.LocalCursor, PanelCursor: q.PanelCursor, InputVersion: q.InputVersion, ReconnectEpoch: epoch, CrossPanel: s.cross}
 }
 func (s *Session) run(send videoSink, notify func([]byte)) {
 	if !s.started.CompareAndSwap(false, true) {

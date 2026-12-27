@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"strconv"
 	"time"
 	"unsafe"
@@ -38,11 +37,6 @@ func allowPanelCursor(q Request, p Panel) bool {
 	}
 	_, ok := readDesktopCursor()
 	return ok
-}
-
-type panelPoint struct {
-	x, y  uint16
-	shape uint8
 }
 
 func pointInPanel(p Panel, info desktopCursorInfo, shapes map[uintptr]byte) panelPoint {
@@ -88,78 +82,35 @@ func panelSampler(p Panel) func() panelPoint {
 	}
 }
 
-type cursorPublisher struct {
-	last   panelPoint
-	seq    uint32
-	sent   time.Time
-	settle bool
-}
-
-// Never queue motion. Resample on the next tick, repeat the last change once
-// to repair an isolated loss and refresh a stationary visible pointer at 2 Hz.
-func (c *cursorPublisher) publish(now time.Time, v panelPoint, write func([]byte) bool) {
-	changed := c.last != v
-	if !changed {
-		if c.settle {
-			if now.Sub(c.sent) < 32*time.Millisecond {
-				return
-			}
-		} else if v.shape == 0 || now.Sub(c.sent) < 500*time.Millisecond {
-			return
-		}
-	}
-	var b [10]byte
-	b[0], b[1] = 0x50, v.shape
-	binary.BigEndian.PutUint32(b[2:], c.seq+1)
-	binary.BigEndian.PutUint16(b[6:], v.x)
-	binary.BigEndian.PutUint16(b[8:], v.y)
-	if write(b[:]) {
-		c.last, c.sent, c.settle = v, now, changed
-		c.seq++
-	}
-}
-
 func (s *Session) followPanelCursor(control *webrtc.DataChannel) {
 	sample := panelSampler(s.panel)
 	var out cursorPublisher
-	t := time.NewTicker(7 * time.Millisecond)
+	// Faster updates while the mouse moves. Avoid high-frequency polling when
+	// it has stayed still or is on another monitor for an extended period.
+	interval := 4 * time.Millisecond
+	t := time.NewTicker(interval)
 	defer t.Stop()
+	lastMotion := time.Now()
+	var observed panelPoint
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-t.C:
 			now := time.Now()
-			out.publish(now, sample(), func(b []byte) bool {
-				if s.ctx.Err() != nil {
-					return false
-				}
-				dc := s.cursorLink.Load()
-				ordered := dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen
-				if ordered {
-					dc = control
-				}
-				return dc.ReadyState() == webrtc.DataChannelStateOpen &&
-					cursorBudget(ordered, dc.BufferedAmount(), now.Sub(out.sent)) && dc.Send(b) == nil
-			})
+			point := sample()
+			if point != observed {
+				lastMotion, observed = now, point
+			}
+			next := 4 * time.Millisecond
+			if now.Sub(lastMotion) > 600*time.Millisecond {
+				next = 8 * time.Millisecond
+			}
+			if next != interval {
+				t.Reset(next)
+				interval = next
+			}
+			s.publishPoint(&out, control, point, now)
 		}
-	}
-}
-
-// Pion counts bytes in flight until the receiver's SACK. Requiring zero
-// stalls a single small datagram behind the delayed-ACK timer. Back off
-// progressively on a long RTT, with a hard bound on outstanding cursor data.
-func cursorBudget(ordered bool, bytes uint64, elapsed time.Duration) bool {
-	switch {
-	case ordered:
-		return bytes < 40 && elapsed >= 28*time.Millisecond
-	case bytes >= 480:
-		return false
-	case bytes >= 240:
-		return elapsed >= 25*time.Millisecond
-	case bytes >= 80:
-		return elapsed >= 12*time.Millisecond
-	default:
-		return true
 	}
 }

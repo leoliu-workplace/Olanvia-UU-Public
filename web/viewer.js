@@ -85,8 +85,14 @@ function seen(s) {
   if (s.pc) s.report.picture(video.videoWidth, video.videoHeight, s.panelCursor)
   else if (s.ws) s.report.picture(canvas.width, canvas.height, false)
   s.healthFrom = s.lastBeat = performance.now()
+  if (s.autoDisplay) {
+    folded = true
+    drawDock()
+    toast('轻点右下角可展开工具栏')
+  }
   resizeScreen()
   keepScreenOn(s)
+  if (s.cross && !s.attempt) toast('点击工具栏的「跨屏」移动鼠标和拖动窗口，按 Esc 退出')
 }
 async function keepScreenOn(s) {
   if (!s?.ready || s !== live || document.hidden || s.requestingWake ||
@@ -156,6 +162,7 @@ function drawDock() {
     : (s.view
         ? tool('unwatch', 'eye', '仅观看')
         : tool('switch', prefs.mode === 'pad' ? 'mouse' : 'hand', prefs.mode === 'pad' ? '触控板' : '触屏') +
+          (s.cross ? tool('crossMouse', 'screen-share', s.cross.mode ? '回主屏' : '跨屏') : '') +
           tool('keyboard', 'keyboard', '键盘') +
           tool('paste', 'clipboard', '文字')) +
       tool('quality', 'monitor-play', '画质') +
@@ -171,10 +178,12 @@ async function negotiate(s, fields) {
   // The PC's own mouse is a valid input source on an extended display.
   // Keep it in the video until a compatible host accepts the reverse stream.
   // Legacy hosts only understand LocalCursor, which would hide it entirely.
-  const secondary = s.d.ID === 'win' && s.panel?.Primary === false
+  const secondary = s.panel?.Primary === false
+  const adjacent = crossOffer(s)
   const wantPanelCursor = secondary && s.transport === 'rtc' && s.lowDelay && prefs.localCursor !== false
   const res = await api('start', {
     Target: s.d.ID,
+    ...(adjacent ? { CrossPanel: adjacent.ID } : {}),
     Transport: s.transport,
     View: s.view,
     LocalCursor: !secondary && !s.view && prefs.localCursor !== false,
@@ -199,6 +208,7 @@ async function negotiate(s, fields) {
   s.panelCursor = wantPanelCursor && res.PanelCursor === true
   s.localCursor = !s.view && (secondary ? s.panelCursor : res.LocalCursor === true)
   s.inputVersion = !s.view && res.InputVersion === 1 ? 1 : 0
+  configureCross(s, res.CrossPanel)
   if (s.inputVersion === 1) previousHosts.delete(s.d.ID)
   paintPointer(s)
   return res
@@ -814,6 +824,8 @@ async function connect(
     transport,
     view,
     quality,
+    autoDisplay: !previous && view && panel?.Primary === false && d.AutoFit &&
+      d.ManagedID === panel.ID && isMobileDevice(),
     attempt,
     reconnectEpoch: previous?.reconnectEpoch,
     retriedWebSocket: !!previous?.retriedWebSocket,
@@ -851,7 +863,7 @@ async function connect(
   $('#stats').innerHTML = ''
   canvas.hidden = transport === 'rtc'
   video.hidden = !canvas.hidden
-  folded = false
+  folded = previous?.wasFolded === true
   drawDock()
   zoom = 1
   pos = { x: 0.5, y: 0.5 }
@@ -943,6 +955,8 @@ async function disconnect(restart = false) {
     }
     return
   }
+  s.wasFolded = folded
+  leaveCross(s)
   release()
   send({ t: 'bye' })
   live = null
@@ -1013,7 +1027,7 @@ function resizeScreen() {
     h = stage.clientHeight
   const a =
     (live.transport === 'rtc' ? video.videoWidth / video.videoHeight : canvas.width / canvas.height) ||
-    live.d.width / live.d.height ||
+    live.panel?.Width / live.panel?.Height || live.d.width / live.d.height ||
     1.777
   const sw = Math.min(w, h * a) * zoom,
     sh = sw / a
@@ -1061,10 +1075,10 @@ function absolute(x, y, allow = false) {
   return true
 }
 function mouseButton(down, b = 0) {
-  send({ t: 'button', ...pos, b, down })
+  send({ t: 'button', ...pos, b, down, ...(live?.cross?.side ? {side:true} : {}) })
 }
 function move() {
-  send({ t: 'move', ...pos })
+  send({ t: 'move', ...pos, ...(live?.cross?.side ? {side:true} : {}) })
   updateCursor()
 }
 function key(code, down) {
@@ -1082,7 +1096,7 @@ let touches = new Map(),
   mouseHeld = false
 stage.oncontextmenu = (e) => e.preventDefault()
 stage.onpointerdown = (e) => {
-  if (!live?.ready) return
+  if (!live?.ready || live.cross?.mode === 'locked') return
   stage.setPointerCapture(e.pointerId)
   if (e.pointerType === 'mouse') {
     if (!live.view && e.button >= 0 && e.button <= 2 && absolute(e.clientX, e.clientY)) {
@@ -1117,7 +1131,7 @@ function pairPos() {
   return { x: (a + c) / 2, y: (b + d) / 2, dist: Math.max(1, Math.hypot(a - c, b - d)) }
 }
 function handlePointer(e) {
-  if (!live?.ready) return
+  if (!live?.ready || live.cross?.mode === 'locked') return
   if (e.pointerType === 'mouse') {
     if (live.view) return
     if (e.type === 'pointerrawupdate') {
@@ -1185,7 +1199,7 @@ if ('onpointerrawupdate' in window) {
   )
 }
 stage.onpointerup = (e) => {
-  if (!live) return
+  if (!live || live.cross?.mode === 'locked') return
   if (e.pointerType === 'mouse') {
     if (heldButtons.delete(e.button)) {
       absolute(e.clientX, e.clientY, true)
@@ -1298,7 +1312,7 @@ function moveKeyboard() {
 // viewport.js coalesces visualViewport, window and ResizeObserver changes
 // into a single frame. moveKeyboard is called when the toolbar changes.
 window.addEventListener('blur', () => {
-  if (live) release()
+  if (live) { leaveCross(live); release() }
 })
 window.addEventListener('pagehide', () => {
   if (live || retrying) disconnect()
@@ -1315,6 +1329,7 @@ document.addEventListener('visibilitychange', () => {
   live.videoTiming?.reset()
   live.meters = live.videoDelay = null
   if (document.hidden) {
+    leaveCross(live)
     live.remotePoint = null
     if (live.panelCursor) drawPanelPoint(live)
     release()
@@ -1333,6 +1348,9 @@ async function liveAction(a, id) {
   if (a === 'leave' && retrying) return disconnect()
   if (!live) return
   switch (a) {
+    case 'crossMouse':
+      toggleCross(live)
+      break
     case 'leave':
       await disconnect()
       break
@@ -1342,6 +1360,7 @@ async function liveAction(a, id) {
     case 'fold':
       folded = !folded
       drawDock()
+      resizeScreen()
       break
     case 'switch':
       prefs.mode = prefs.mode === 'pad' ? 'touch' : 'pad'

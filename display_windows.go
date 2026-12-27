@@ -50,13 +50,19 @@ func monitors() []Panel {
 	return panels
 }
 
-var managed atomic.Bool
-var managedPanelID string // protected by panelUse
+var managedPanel atomic.Pointer[Panel]
+
+func ownedPanelID(d Display) string { return d.ManagedID }
+
 var extensionGeneration atomic.Uint64
 
 func probe() Display {
 	ps := monitors()
-	d := Display{Screen: ffmpeg() != "" && len(ps) > 0, Input: true, Panels: ps, Extendable: managedDisplayAvailable(), Managed: managed.Load()}
+	d := Display{Screen: ffmpeg() != "" && len(ps) > 0, Input: true, Panels: ps, Extendable: managedDisplayAvailable()}
+	d.AutoFit = d.Extendable
+	if p := managedPanel.Load(); p != nil {
+		d.Managed, d.ManagedID = true, p.ID
+	}
 	if len(ps) > 0 {
 		d.Width = ps[0].Width
 		d.Height = ps[0].Height
@@ -64,8 +70,8 @@ func probe() Display {
 	}
 	return d
 }
-func extension(on bool) error {
-	return changeExtension(on, 0)
+func extension(on bool, size *displaySize) error {
+	return changeExtension(on, 0, size)
 }
 
 // The device node and desktop topology settle independently. Keep ownership
@@ -84,14 +90,14 @@ func detached(previous string, current []Panel) bool {
 
 // Called only with the exclusive layout lock held.
 func finishDetach(owner uint64) bool {
-	if extensionGeneration.Load() != owner || !managed.Load() {
+	p := managedPanel.Load()
+	if extensionGeneration.Load() != owner || p == nil {
 		return true
 	}
-	if !deviceDisabled() || !detached(managedPanelID, monitors()) {
+	if !deviceDisabled() || !detached(p.ID, monitors()) {
 		return false
 	}
-	managedPanelID = ""
-	managed.Store(false)
+	managedPanel.Store(nil)
 	extensionGeneration.Add(1)
 	log.Print("extension closed")
 	return true
@@ -109,7 +115,7 @@ func watchDetach(owner uint64) {
 		}
 	}
 }
-func changeExtension(on bool, owner uint64) error {
+func changeExtension(on bool, owner uint64, size *displaySize) error {
 	if !panelUse.TryLock() {
 		return errors.New("正在切换屏幕，请稍后重试")
 	}
@@ -122,12 +128,12 @@ func changeExtension(on bool, owner uint64) error {
 		return errors.New("没有检测到已配置的虚拟显示驱动")
 	}
 	if !on {
-		if !managed.Load() {
+		if managedPanel.Load() == nil {
 			return errors.New("仅可关闭本应用开启的扩展屏")
 		}
 		state.Lock()
 		for _, s := range state.active {
-			if !s.panel.Primary {
+			if !s.panel.Primary || s.cross != nil {
 				state.Unlock()
 				return errors.New("扩展屏正在使用，请先断开该屏幕")
 			}
@@ -160,8 +166,11 @@ func changeExtension(on bool, owner uint64) error {
 		time.Sleep(160 * time.Millisecond)
 		ps := monitors()
 		if len(ps) == 2 && ps[0].Primary && ps[0].Width == d.Width && ps[0].Height == d.Height && !ps[1].Primary && ps[1].Width > 0 && (ps[1].Left != 0 || ps[1].Top != 0) {
-			managedPanelID = ps[1].ID
-			managed.Store(true)
+			extra, ok := fitWindowsPanel(ps, size)
+			if !ok {
+				break
+			}
+			managedPanel.Store(&extra)
 			log.Print("extension ready")
 			go closeIdleExtension(extensionGeneration.Add(1))
 			return nil
@@ -175,12 +184,12 @@ func closeIdleExtension(owner uint64) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		if !managed.Load() || extensionGeneration.Load() != owner {
+		if managedPanel.Load() == nil || extensionGeneration.Load() != owner {
 			return
 		}
 		state.Lock()
 		for _, s := range state.active {
-			if !s.panel.Primary {
+			if !s.panel.Primary || s.cross != nil {
 				idle = time.Now()
 			}
 		}
@@ -188,7 +197,7 @@ func closeIdleExtension(owner uint64) {
 		if time.Since(idle) > 2*time.Minute {
 			// A new stream may have registered while this timer was
 			// checking. Recheck under the layout lock and retry if busy.
-			if changeExtension(false, owner) == nil {
+			if changeExtension(false, owner, nil) == nil {
 				return
 			}
 			idle = time.Now()

@@ -242,7 +242,7 @@ function settings() {
  ${data.KeyWake === false ? '' : shortcut('boot', 'lock-keyhole', 'Mac 开机解锁', 'KeyWake · 首次登录与备用方式')}
  ${shortcut('install', 'smartphone', '添加到主屏幕', 'iPhone 与 iPad')}${shortcut('network', 'network', '连接与安全', 'Tailscale · ' + (prefs.transport === 'auto' ? '自动选择' : prefs.transport === 'rtc' ? 'WebRTC' : '兼容模式'))}
  ${data.Local ? shortcut('pairing', 'qr-code', '手机配对', '用 iPhone 扫描二维码') + shortcut(mine.Paused ? 'resume' : 'pause', 'power', '允许远程访问本机', mine.Paused ? '已暂停，点击恢复' : '已开启，点击暂停') + shortcut('revoke', 'unlink', '撤销手机配对', '使通过本入口配对的设备重新验证') : shortcut('logout', 'log-out', '取消此设备配对', '下次连接需要重新验证')}
- </div><div class="foot">Olanvia UU · 0.4.2</div>`
+ </div><div class="foot">Olanvia UU · 0.4.3</div>`
 }
 function render() {
   if (locked) {
@@ -380,14 +380,14 @@ function quality() {
  ${toggle('lowDelay', '优先低延迟')}<p>尽早显示最新画面，减少操作等待。</p>
  ${['auto','mobile'].includes(prefs.quality) ? toggle('stableDetail','稳定清晰度') +
   '<p>在 WebRTC 连接中开启优先低延迟后生效。智能均衡可在持续拥塞时降至 720p，本次连接不再反复升降。蜂窝网络保持 720p。实际清晰度仍受带宽影响。</p>' : ''}
- ${live && (!live.view || (live.d.ID === 'win' && live.panel?.Primary === false)) ? cursorOption() : ''}${toggle('stats', '默认显示性能数据')}${action(live ? 'reconnect' : 'close', live ? '应用并重新连接' : '完成', 'btn full')}`,
+ ${live && (!live.view || live.panel?.Primary === false) ? cursorOption() : ''}${toggle('stats', '默认显示性能数据')}${action(live ? 'reconnect' : 'close', live ? '应用并重新连接' : '完成', 'btn full')}`,
     'quality',
   )
 }
 function cursorOption() {
   return (
     toggle('localCursor', '本地指针') +
-    '<p>优先即时显示鼠标。在 Windows 扩展屏上，低延迟直连还会独立同步主机指针。需要保留应用的自定义光标时可关闭并重连。</p>'
+    '<p>优先即时显示鼠标。Windows 和 Mac 扩展屏都支持独立同步主机指针。Mac 暂用标准箭头，需要显示应用的自定义光标时可关闭并重连。</p>'
   )
 }
 function touch() {
@@ -519,6 +519,10 @@ async function click(task) {
       refreshing = false
       const open = a === 'extendNow'
       const onlyView = v === 'view'
+      const request = { Target: id }
+      if (a !== 'unextend' && device(id)?.AutoFit) {
+        request.Fit = displayFit($('#displayFit')?.value || (local(device(id)) ? 'pad' : 'auto'))
+      }
       dialog(
         '多屏扩展',
         '<div class="loading"><span class="spin"></span>正在等待系统切换显示器</div>',
@@ -529,7 +533,7 @@ async function click(task) {
       const waitNode = $('#sheet').firstElementChild
       const current = () => modal === 'switching' && !live && $('#sheet').firstElementChild === waitNode
       try {
-        const r = await api(open ? 'extend' : a, { Target: id })
+        const r = await api(open ? 'extend' : a, request)
         if (!current()) break
         Object.assign(device(id), r.Device)
         render()
@@ -539,10 +543,13 @@ async function click(task) {
         const target = d.ManagedID
           ? screens.find((p) => p.ID === d.ManagedID)
           : screens.length === 1 ? screens[0] : null
+        const approximate = request.Fit && target &&
+          Math.abs((target.Width * request.Fit.Height) / (target.Height * request.Fit.Width) - 1) > 0.005
         if (open && !local(d) && d.Managed && target) {
           hideDialog()
           await connect(d, onlyView || !!d.Controlled || !d.input, '', profile(), 0, target)
         } else panels(id, onlyView)
+        if (approximate) toast('主机使用最接近的比例，实际为 ' + target.Width + ' × ' + target.Height + '，画面等比显示')
       } catch (e) {
         if (!current()) break
         hideDialog()

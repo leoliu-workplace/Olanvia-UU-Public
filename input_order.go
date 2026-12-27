@@ -7,10 +7,11 @@ import "encoding/binary"
 // transition a move depends on. Hold at most one future position during jitter.
 // Final idle positions are duplicated reliably with the SAME sequence number.
 const moveTag byte = 0x4d
+const sideMoveTag byte = 0x58
 const moveSize = 13
 
 func unpackMove(b []byte) Event {
-	return Event{T: "move", Seq: binary.BigEndian.Uint32(b[1:5]), After: binary.BigEndian.Uint32(b[5:9]),
+	return Event{T: "move", Side: b[0] == sideMoveTag, Seq: binary.BigEndian.Uint32(b[1:5]), After: binary.BigEndian.Uint32(b[5:9]),
 		X: float64(binary.BigEndian.Uint16(b[9:11])) / 65535,
 		Y: float64(binary.BigEndian.Uint16(b[11:13])) / 65535}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,7 @@ var macDisplayAvailable = sync.OnceValue(func() bool {
 // Ownership is tied to a specific child, never inferred from a resolution,
 // an order in the display list, or a reusable CoreGraphics ID.
 type macExtension struct {
+	size        displaySize
 	id, primary string
 	headless    bool
 	created     time.Time
@@ -32,6 +34,8 @@ type macExtension struct {
 }
 
 var macDisplay atomic.Pointer[macExtension]
+
+func ownedPanelID(d Display) string { return d.ManagedID }
 
 func (m *macExtension) stop() {
 	_ = m.in.Close()
@@ -63,8 +67,9 @@ func (m *macExtension) matches(initial Panel, now Display) bool {
 		main, extra = extra, main
 	}
 	initial.ID = m.primary
+	size := preferredDisplaySize(&m.size)
 	return main == initial && !extra.Primary && extra.ID == m.id &&
-		extra.Width == 2360 && extra.Height == 1640 && extra.Hz == 60 &&
+		extra.Width == size.Width && extra.Height == size.Height && extra.Hz == 60 &&
 		extra.Left > main.Left && extra.Top == main.Top
 }
 
@@ -93,13 +98,13 @@ func (m *macExtension) waitForRemoval() bool {
 	return false
 }
 
-func startMacDisplay(before Display) error {
+func startMacDisplay(before Display, size displaySize) error {
 	main := before.Panels[0]
 	mode := "physical"
 	if before.Headless {
 		mode = "fallback"
 	}
-	cmd := exec.Command(displayBin(), "--create", main.ID, mode)
+	cmd := exec.Command(displayBin(), "--create", main.ID, mode, strconv.Itoa(size.Width), strconv.Itoa(size.Height))
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return errors.New("无法准备 Mac 扩展屏")
@@ -114,7 +119,7 @@ func startMacDisplay(before Display) error {
 		_ = out.Close()
 		return errors.New("无法启动扩展屏组件，请更新 Mac 端应用")
 	}
-	m := &macExtension{cmd: cmd, in: in, done: make(chan struct{}), headless: before.Headless}
+	m := &macExtension{cmd: cmd, in: in, done: make(chan struct{}), headless: before.Headless, size: size}
 	type result struct{ ID, Primary string }
 	ready := make(chan result, 1)
 	go func() {
@@ -159,7 +164,7 @@ func startMacDisplay(before Display) error {
 // alive even if the iPad has disconnected but another viewer is on Main.
 func (m *macExtension) inUse() bool {
 	for _, s := range state.active {
-		if m.headless || s.panel.ID == m.id {
+		if m.headless || s.panel.ID == m.id || (s.cross != nil && s.cross.ID == m.id) {
 			return true
 		}
 	}
@@ -185,15 +190,15 @@ func (m *macExtension) monitor() {
 			idle := m.idle(now)
 			state.Unlock()
 			if idle {
-				_ = changeMacDisplay(false, m)
+				_ = changeMacDisplay(false, m, nil)
 			}
 		}
 	}
 }
 
-func extension(on bool) error { return changeMacDisplay(on, nil) }
+func extension(on bool, size *displaySize) error { return changeMacDisplay(on, nil, size) }
 
-func changeMacDisplay(on bool, timerOwner *macExtension) error {
+func changeMacDisplay(on bool, timerOwner *macExtension, size *displaySize) error {
 	if !panelUse.TryLock() {
 		return errors.New("正在切换屏幕，请稍后重试")
 	}
@@ -251,5 +256,5 @@ func changeMacDisplay(on bool, timerOwner *macExtension) error {
 			return errors.New("当前无外接显示器，仅支持 1920 × 1080、60 Hz 主屏")
 		}
 	}
-	return startMacDisplay(d)
+	return startMacDisplay(d, preferredDisplaySize(size))
 }

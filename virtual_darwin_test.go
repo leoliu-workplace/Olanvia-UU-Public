@@ -92,7 +92,7 @@ func TestMacVirtualStaleTimer(t *testing.T) {
 		t.Fatal("pre-existing display")
 	}
 	defer macDisplay.CompareAndSwap(current, nil)
-	if err := changeMacDisplay(false, stale); err != nil {
+	if err := changeMacDisplay(false, stale, nil); err != nil {
 		t.Fatal(err)
 	}
 	stale.forget()

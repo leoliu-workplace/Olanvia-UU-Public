@@ -25,6 +25,7 @@ function applyViewport() {
   if (['pin', 'message', 'wakePIN', 'wakeBot'].includes(focused?.id))
     focused.scrollIntoView({ block: 'nearest' })
   if (typeof resizeScreen === 'function' && live) resizeScreen()
+  if (typeof updateFitPreview === 'function' && modal === 'screens') updateFitPreview()
 }
 function requestLayout() {
   if (!layoutFrame) layoutFrame = requestAnimationFrame(applyViewport)

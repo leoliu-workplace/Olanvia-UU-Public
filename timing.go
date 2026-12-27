@@ -78,7 +78,7 @@ func (t *frameTiming) picture(now time.Time, marker uint64) {
 	}
 	if marker != 0 && len(t.stamps) < 12 && (t.lastStamp.IsZero() || now.Sub(t.lastStamp) >= 98*time.Millisecond) {
 		t.lastStamp = now
-		// RTP timestamp, session-local time before packetization, WGC + QSV
+		// RTP timestamp, session-local time before packetization, native work
 		// microseconds. Unknown source work must not be interpreted as zero.
 		t.stamps = append(t.stamps, [3]int64{int64(uint32(marker >> 16)), now.Sub(t.epoch).Microseconds(), work})
 	}

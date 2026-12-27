@@ -29,6 +29,7 @@
 
 static Class descriptorType, modeType, settingsType, displayType;
 static OUDisplay *owned, *anchor;
+static unsigned int sideWidth = 2360, sideHeight = 1640;
 static dispatch_source_t input;
 
 static BOOL supports(Class type, NSArray<NSString *> *names) {
@@ -60,21 +61,21 @@ static BOOL onlyMain(CGDirectDisplayID main) {
 }
 
 static OUDisplay *create(BOOL primary) {
-    unsigned int width = primary ? 1920 : 2360, height = primary ? 1080 : 1640;
+    unsigned int width = primary ? 1920 : sideWidth, height = primary ? 1080 : sideHeight;
     unsigned int scale = primary ? 1 : 2;
     OUDescriptor *d = [descriptorType new];
     d.name = primary ? @"Olanvia UU · Main" : @"Olanvia UU";
     d.queue = dispatch_get_main_queue();
     d.vendorID = 0x4F55;
     d.productID = primary ? 8 : 11;
-    unsigned int serial = primary ? 1080 : 1101;
+    unsigned int serial = primary ? 1080 : (width == 2360 && height == 1640 ? 1101 : (width << 16) | height);
     d.serialNum = serial;
     if ([d respondsToSelector:@selector(setSerialNumber:)]) d.serialNumber = serial;
     d.maxPixelsWide = width;
     d.maxPixelsHigh = height;
     // A high-density physical size on the 1x primary can cause macOS to
     // start it at half resolution, displacing windows on a headless Mac.
-    d.sizeInMillimeters = primary ? CGSizeMake(508, 286) : CGSizeMake(227, 158);
+    d.sizeInMillimeters = primary ? CGSizeMake(508, 286) : CGSizeMake(width * 25.4 / 264, height * 25.4 / 264);
     d.whitePoint = CGPointMake(0.3127, 0.3290);
     d.redPrimary = CGPointMake(0.640, 0.330);
     d.greenPrimary = CGPointMake(0.300, 0.600);
@@ -105,14 +106,35 @@ static BOOL waitForPrimary(CGRect before) {
     return NO;
 }
 
+// Portrait displays may start in a 1x mode even when HiDPI was requested.
+// Change only our temporary display, and only for this login session.
+static BOOL useRetinaMode(CGDirectDisplayID screen) {
+    NSDictionary *opts = @{(__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes: @YES};
+    NSArray *modes = CFBridgingRelease(CGDisplayCopyAllDisplayModes(screen, (__bridge CFDictionaryRef)opts));
+    for (id obj in modes) {
+        CGDisplayModeRef mode = (__bridge CGDisplayModeRef)obj;
+        if (CGDisplayModeGetWidth(mode) != sideWidth / 2 || CGDisplayModeGetHeight(mode) != sideHeight / 2 ||
+            CGDisplayModeGetPixelWidth(mode) != sideWidth || CGDisplayModeGetPixelHeight(mode) != sideHeight ||
+            CGDisplayModeGetRefreshRate(mode) != 60.0) continue;
+        CGDisplayConfigRef config = NULL;
+        if (CGBeginDisplayConfiguration(&config) != kCGErrorSuccess) return NO;
+        if (CGConfigureDisplayWithDisplayMode(config, screen, mode, NULL) != kCGErrorSuccess) {
+            CGCancelDisplayConfiguration(config);
+            return NO;
+        }
+        return CGCompleteDisplayConfiguration(config, kCGConfigureForSession) == kCGErrorSuccess;
+    }
+    return NO;
+}
+
 // Never persist layout settings or move another display. Refuse mirrors,
 // transient modes, concurrent hot-plugs and a changed primary.
 static BOOL waitForDesktop(CGDirectDisplayID main, CGRect before) {
     CGDirectDisplayID screen = owned.displayID;
     if (!screen || screen == main) return NO;
     CGPoint right = CGPointMake(CGRectGetMaxX(before), CGRectGetMinY(before));
-    BOOL positioned = NO;
-    int stable = 0;
+    BOOL positioned = NO, selected = NO;
+    int stable = 0, settling = 0;
     double until = NSProcessInfo.processInfo.systemUptime + 3.0;
     while (NSProcessInfo.processInfo.systemUptime < until) {
         tick();
@@ -121,9 +143,13 @@ static BOOL waitForDesktop(CGDirectDisplayID main, CGRect before) {
         CGRect bounds = CGDisplayBounds(screen);
         if (count != 2 || CGMainDisplayID() != main || !CGDisplayIsActive(screen) ||
             !CGDisplayIsActive(main) || CGDisplayIsInMirrorSet(main) || CGDisplayIsInMirrorSet(screen) ||
-            !CGRectEqualToRect(CGDisplayBounds(main), before) ||
-            bounds.size.width != 1180 || bounds.size.height != 820) {
+            !CGRectEqualToRect(CGDisplayBounds(main), before)) {
             stable = 0;
+            continue;
+        }
+        if (bounds.size.width != sideWidth / 2 || bounds.size.height != sideHeight / 2) {
+            stable = 0;
+            if (!selected && ++settling % 4 == 0) selected = useRetinaMode(screen);
             continue;
         }
         if (!CGPointEqualToPoint(bounds.origin, right)) {
@@ -183,8 +209,14 @@ int main(int argc, const char *argv[]) {
         @try {
             if (!available()) return 2;
             if (argc == 2 && !strcmp(argv[1], "--check")) return 0;
-            if (argc != 4 || strcmp(argv[1], "--create") ||
+            if (argc != 6 || strcmp(argv[1], "--create") ||
                 (strcmp(argv[3], "physical") && strcmp(argv[3], "fallback"))) return 2;
+            char *wEnd, *hEnd;
+            unsigned long w = strtoul(argv[4], &wEnd, 10), h = strtoul(argv[5], &hEnd, 10);
+            if (*wEnd || *hEnd || MIN(w,h) < 1080 || MAX(w,h) > 3072 || (w % 4) || (h % 4) ||
+                w*h > 4200000 || 2*MAX(w,h) > 5*MIN(w,h)) return 2;
+            sideWidth = (unsigned int)w;
+            sideHeight = (unsigned int)h;
             int status = run(argv[2], !strcmp(argv[3], "fallback"));
             owned = nil;
             anchor = nil;

@@ -45,6 +45,7 @@ func probe() Display {
 		d.Managed, d.ManagedID, d.Headless = true, owner.id, owner.headless
 	}
 	d.Extendable = macDisplayAvailable() && (!d.Headless || (d.Width == 1920 && d.Height == 1080 && d.Hz == 60))
+	d.AutoFit = d.Extendable
 	return d
 }
 
@@ -68,8 +69,17 @@ func macScreens(force bool) Display {
 }
 func capture(s *Session, emit videoSink) error {
 	args := []string{"--stream", strconv.Itoa(s.opt.Height), strconv.Itoa(s.opt.FPS), strconv.Itoa(s.opt.Rate), s.panel.ID, "--pts"}
+	if s.timing != nil {
+		args = append(args, "--frame-timing")
+	}
+	if s.cross != nil {
+		args = append(args, "--side-screen", s.cross.ID)
+	}
 	if s.opt.LocalCursor {
 		args = append(args, "--local-cursor")
+	}
+	if s.opt.PanelCursor {
+		args = append(args, "--panel-cursor")
 	}
 	// This path has RTCP PLI/FIR recovery. Keep the existing one-second
 	// recovery bound for compatibility streams and the stability preset.
@@ -88,6 +98,17 @@ func capture(s *Session, emit videoSink) error {
 	}
 	c := exec.Command(appBin(), args...)
 	c.Stderr = os.Stderr
+	var points, writer *os.File
+	if s.opt.PanelCursor {
+		var err error
+		points, writer, err = os.Pipe()
+		if err != nil {
+			return err
+		}
+		defer points.Close()
+		defer writer.Close()
+		c.ExtraFiles = []*os.File{writer}
+	}
 	out, e := c.StdoutPipe()
 	if e != nil {
 		return e
@@ -101,6 +122,10 @@ func capture(s *Session, emit videoSink) error {
 		_ = out.Close()
 		_ = in.Close()
 		return e
+	}
+	if points != nil {
+		_ = writer.Close()
+		go s.readPanelPoints(points)
 	}
 	shutdown, exited := make(chan struct{}), make(chan struct{})
 	defer func() {
@@ -123,12 +148,29 @@ func capture(s *Session, emit videoSink) error {
 	enc := json.NewEncoder(in)
 	events := newNativeInput(s.close)
 	s.setInput(events.push)
-	go events.run(s.ctx, func(ev Event) error { return enc.Encode(ev) })
+	onSide := false
+	go events.run(s.ctx, func(ev Event) error {
+		if err := enc.Encode(ev); err != nil {
+			return err
+		}
+		if s.cross != nil && (ev.T == "move" || ev.T == "button") {
+			if ev.Side || onSide {
+				s.mirrorCrossPoint(ev)
+			}
+			onSide = ev.Side
+		}
+		return nil
+	})
 	s.encoder.Store("VideoToolbox")
-	header := make([]byte, 8)
+	base := 8
 	if adaptive {
-		header = make([]byte, 12)
+		base = 12
 	}
+	length := base
+	if s.timing != nil {
+		length += 8
+	}
+	header := make([]byte, length)
 	var b []byte
 	for {
 		if _, e = io.ReadFull(out, header[:]); e != nil {
@@ -136,6 +178,13 @@ func capture(s *Session, emit videoSink) error {
 		}
 		n := binary.BigEndian.Uint32(header[:4])
 		pts := binary.BigEndian.Uint32(header[4:])
+		if t := s.timing; t != nil {
+			t.nativeAge = binary.BigEndian.Uint32(header[base:])
+			t.nativeEncode = binary.BigEndian.Uint32(header[base+4:])
+			if t.nativeAge > 2000000 || t.nativeEncode > 2000000 {
+				return errors.New("invalid frame timing")
+			}
+		}
 		if adaptive {
 			if !s.videoFeedback(binary.BigEndian.Uint32(header[8:])) {
 				return errors.New("invalid encoder rate or dimensions")

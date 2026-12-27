@@ -27,6 +27,28 @@
 #stage.local-pointer {
   cursor: default;
 }
+#viewer.cross-locked #dock,
+#viewer.cross-locked #liveTop {
+  display: none;
+}
+#crossHint {
+  position: absolute;
+  z-index: 4;
+  top: calc(12px + var(--sat, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+  border: 1px solid #ffffff36;
+  border-radius: 24px;
+  padding: 7px 14px;
+  background: #15181fce;
+  color: #fff;
+  font-size: 12px;
+}
+#viewer:not(.cross-locked) #crossHint {
+  top: calc(68px + var(--sat, 0px));
+}
 #stage video,
 #stage canvas {
   position: absolute;

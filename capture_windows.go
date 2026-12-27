@@ -61,7 +61,7 @@ func buildFF(sp winEncoder, fps, rate int, lowDelay bool) []string {
 
 func capture(s *Session, emit videoSink) error {
 	d := s.panel
-	input := controller(d)
+	input := controller(d, s.cross)
 	s.setInput(input)
 	h := s.opt.Height & ^1
 	w := (h * d.Width / d.Height) & ^1

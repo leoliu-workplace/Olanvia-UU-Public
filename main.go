@@ -41,8 +41,11 @@ type Panel struct {
 	ID                           string
 	Width, Height, Hz, Left, Top int
 	Primary                      bool
+	PointWidth                   int `json:",omitempty"`
+	PointHeight                  int `json:",omitempty"`
 }
 type Display struct {
+	AutoFit             bool `json:",omitempty"`
 	Panels              []Panel
 	Extendable, Managed bool
 	Headless            bool   `json:",omitempty"`
@@ -62,6 +65,8 @@ type Device struct {
 	Ping                             int64
 }
 type Request struct {
+	Fit                                          *displaySize `json:",omitempty"`
+	CrossPanel                                   string       `json:",omitempty"`
 	Action, Target, SDP, Session, Transport, PIN string
 	Panel                                        string
 	ReconnectEpoch                               string `json:",omitempty"`
@@ -76,6 +81,7 @@ type Request struct {
 	Confirmed             bool
 }
 type Reply struct {
+	CrossPanel                  *Panel  `json:",omitempty"`
 	Device                      *Device `json:",omitempty"`
 	SDP, Session, Ticket, Error string  `json:",omitempty"`
 	LocalCursor                 bool    `json:",omitempty"`
@@ -257,7 +263,10 @@ func dispatch(q Request) Reply {
 		if locked {
 			return Reply{Error: "被控端已暂停"}
 		}
-		if err := extension(q.Action == "extend"); err != nil {
+		if q.Action == "extend" && q.Fit != nil && !q.Fit.valid() {
+			return Reply{Error: "请重新选择扩展屏比例"}
+		}
+		if err := extension(q.Action == "extend", q.Fit); err != nil {
 			return Reply{Error: err.Error()}
 		}
 		d := localDevice()

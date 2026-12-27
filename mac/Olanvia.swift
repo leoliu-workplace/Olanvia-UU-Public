@@ -7,8 +7,16 @@ import ApplicationServices
 
 let mainID = (CommandLine.arguments.count>5 && CommandLine.arguments[1]=="--stream") ? (UInt32(CommandLine.arguments[5]) ?? CGMainDisplayID()) : CGMainDisplayID()
 let bounds = CGDisplayBounds(mainID)
+let sideID:CGDirectDisplayID? = {
+    let args = CommandLine.arguments
+    guard let flag = args.firstIndex(of:"--side-screen"), flag+1 < args.count,
+          let id = UInt32(args[flag+1]), id != mainID, CGDisplayIsActive(id) != 0 else { return nil }
+    return id
+}()
+let sideBounds = sideID.map { CGDisplayBounds($0) }
 let timedFrames = CommandLine.arguments.contains("--pts")
-let includePointer = !CommandLine.arguments.contains("--local-cursor")
+let separatePointer = CommandLine.arguments.contains("--panel-cursor")
+let includePointer = !separatePointer && !CommandLine.arguments.contains("--local-cursor")
 let interactiveRTC = CommandLine.arguments.contains("--interactive-rtc")
 func err(_ message: String) { FileHandle.standardError.write(Data((message + "\n").utf8)) }
 func check(_ result: OSStatus, _ what: String) {
@@ -25,7 +33,7 @@ let keyMap: [String:Int] = [
     "F1":122,"F2":120,"F3":99,"F4":118,"F5":96,"F6":97,"F7":98,"F8":100,"F9":101,"F10":109,"F11":103,"F12":111,
     "Home":115,"PageUp":116,"Delete":117,"End":119,"PageDown":121,"ArrowLeft":123,"ArrowRight":124,"ArrowDown":125,"ArrowUp":126
 ]
-struct Event: Decodable { let t:String; var x,y,dy,dx:Double?; var b:Int?; var code,text:String?; var down:Bool?; var rate:Int? }
+struct Event: Decodable { let t:String; var x,y,dy,dx:Double?; var b:Int?; var code,text:String?; var down:Bool?; var rate:Int?; var side:Bool? }
 var buttons = Set<Int>()
 var pressed = Set<String>()
 private var lastClick = (time: -1.0, point: CGPoint.zero, button: -1, count: Int64(0))
@@ -62,7 +70,24 @@ func input(_ e:Event) {
         post(CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,
                      wheel1:Int32(-(e.dy ?? 0)),wheel2:Int32(-(e.dx ?? 0)),wheel3:0))
     case "move","button":
-        let p = CGPoint(x:bounds.minX+(bounds.width-1)*(e.x ?? 0),y:bounds.minY+(bounds.height-1)*(e.y ?? 0))
+        let p:CGPoint
+        if e.t == "button" && e.down == false && e.x == nil && e.y == nil {
+            // A disconnect during a drag must release where the pointer was,
+            // even when that location belongs to the second screen.
+            p = lastPoint ?? CGEvent(source:nil)?.location ?? .zero
+        } else {
+            var target = bounds
+            if e.side == true {
+                guard let id=sideID, let other=sideBounds, !other.isEmpty,
+                      CGDisplayIsActive(id) != 0, CGDisplayBounds(id) == other else {
+                    if !buttons.isEmpty { input(Event(t:"release")) }
+                    return
+                }
+                target=other
+            }
+            p = CGPoint(x:target.minX+(target.width-1)*min(1,max(0,e.x ?? 0)),
+                        y:target.minY+(target.height-1)*min(1,max(0,e.y ?? 0)))
+        }
         let b = e.t == "move" ? (buttons.first ?? 0) : (e.b ?? 0)
         let mb:CGMouseButton = b==2 ? .right : b==1 ? .center : .left
         var kind:CGEventType = .mouseMoved
@@ -93,8 +118,7 @@ func input(_ e:Event) {
         post(mouse)
     case "release":
         for k in Array(pressed) { input(Event(t:"key",code:k,down:false)) }
-        let pt = CGEvent(source:nil)?.location ?? .zero
-        for b in Array(buttons) { input(Event(t:"button",x:(pt.x-bounds.minX)/bounds.width,y:(pt.y-bounds.minY)/bounds.height,b:b,down:false)) }
+        for b in Array(buttons) { input(Event(t:"button",b:b,down:false)) }
         lastPoint=nil
         lastClick.time = -1
     default:break
@@ -102,7 +126,9 @@ func input(_ e:Event) {
 }
 func emit(_ sb: CMSampleBuffer) {
     guard let desc = sb.formatDescription, let bb = sb.dataBuffer else { return }
-    let headerSize = rateFeedback ? 12 : timedFrames ? 8 : 4
+    let base = rateFeedback ? 12 : timedFrames ? 8 : 4
+    let headerSize = base + (frameTimes == nil ? 0 : 8)
+    let timing = frameTimes?.finish(sb.presentationTimeStamp)
     var frame = Data(count:headerSize)
     frame.reserveCapacity(CMBlockBufferGetDataLength(bb)+headerSize+128)
     let start:[UInt8] = [0,0,0,1]
@@ -138,12 +164,41 @@ func emit(_ sb: CMSampleBuffer) {
             let info = bitrateState.feedback(UInt32(CMVideoFormatDescriptionGetDimensions(desc).height))
             ptr.storeBytes(of:info.bigEndian,toByteOffset:8,as:UInt32.self)
         }
+        if let (age,work)=timing {
+            ptr.storeBytes(of:age.bigEndian,toByteOffset:base,as:UInt32.self)
+            ptr.storeBytes(of:work.bigEndian,toByteOffset:base+4,as:UInt32.self)
+        }
     }
     FileHandle.standardOutput.write(frame)
 }
 // The callback runs on a VideoToolbox queue. Publish only a rate actually
 // accepted by the active encoder, and never queue another encoded picture.
 let rateFeedback = timedFrames && CommandLine.arguments.contains("--rate-feedback")
+// Match on PTS, but measure both intervals with a single monotonic clock.
+// Display metadata can be missing or refer to a future scanout.
+// A replay, dropped sample or unknown clock never counts as fresh work.
+final class NativeFrameTimes {
+    private let lock=NSLock()
+    private var samples:[Int64:(UInt32,UInt64)]=[:]
+    private func key(_ pts:CMTime) -> Int64 {
+        CMTimeConvertScale(pts,timescale:90000,method:.roundHalfAwayFromZero).value
+    }
+    func begin(_ pts:CMTime,received:UInt64) {
+        let now=DispatchTime.now().uptimeNanoseconds
+        guard received>0, received<=now, now-received<=2_000_000_000 else {return}
+        lock.lock();defer {lock.unlock()}
+        if samples.count>=32 {samples.removeAll(keepingCapacity:true)}
+        samples[key(pts)]=(UInt32((now-received)/1000),now)
+    }
+    func finish(_ pts:CMTime) -> (UInt32,UInt32) {
+        let now=DispatchTime.now().uptimeNanoseconds
+        lock.lock();defer {lock.unlock()}
+        guard let (age,start)=samples.removeValue(forKey:key(pts)), now>start,
+              now-start<=2_000_000_000 else {return (0,0)}
+        return (age,UInt32((now-start)/1000))
+    }
+}
+let frameTimes = timedFrames && CommandLine.arguments.contains("--frame-timing") ? NativeFrameTimes() : nil
 let adaptiveSize = rateFeedback && CommandLine.arguments.contains("--adaptive-size")
 let steadyDetail = adaptiveSize && CommandLine.arguments.contains("--steady-detail")
 final class BitrateState {
@@ -201,6 +256,22 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     var session:VTCompressionSession?
     var stream:SCStream?
     let queue=DispatchQueue(label:"remote.frames",qos:.userInteractive)
+    // The capture callback may arrive while VideoToolbox is changing rate
+    // or waiting for a surface. Keep just the most recent *raw* frame. Never
+    // discard a predictive frame after H.264 encoding.
+    private let sourceQueue=DispatchQueue(label:"remote.capture",qos:.userInteractive)
+    private let pendingLock=NSLock()
+    private var pending:(CVPixelBuffer,CMTime,UInt64)?
+    private func drainLatest() {
+        pendingLock.lock()
+        let frame=pending
+        pending=nil
+        pendingLock.unlock()
+        if let (buffer,pts,received)=frame {
+            lastBuffer=buffer
+            encode(buffer,pts,content:true,received:received)
+        }
+    }
     // Large IDRs on an otherwise static desktop can fill the Wi-Fi queue.
     // RTCP recovery still requests an immediate fresh frame independently.
     private let keySeconds = interactiveRTC ? 3 : 1
@@ -229,6 +300,10 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     // during idle. Retain just one surface; never queue unbounded old frames.
     private func keepAlive() {
         guard let buffer=lastBuffer, lastTimestamp.isValid else {return}
+        pendingLock.lock()
+        let fresh=pending != nil
+        pendingLock.unlock()
+        if fresh {return}
         let age=ProcessInfo.processInfo.systemUptime-encodedAt
         let need = cadence.delay(forceKey:forceKey)
         if age < need {armRefresh(need-age);return}
@@ -355,18 +430,29 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.heartbeat=timer
         timer.resume()
         stream=SCStream(filter:filter,configuration:config,delegate:self)
-        try stream!.addStreamOutput(self,type:.screen,sampleHandlerQueue:queue)
+        try stream!.addStreamOutput(self,type:.screen,sampleHandlerQueue:interactiveRTC ? sourceQueue : queue)
         try await stream!.startCapture()
     }
     func stream(_ stream:SCStream,didStopWithError error:Error){err(error.localizedDescription);exit(1)}
     func stream(_ stream:SCStream,didOutputSampleBuffer sb:CMSampleBuffer,of type:SCStreamOutputType) {
+        let received=DispatchTime.now().uptimeNanoseconds
         guard let buffer=sb.imageBuffer, sb.isValid,
           let info=(CMSampleBufferGetSampleAttachmentsArray(sb,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]])?.first,
           (info[.status] as? Int)==SCFrameStatus.complete.rawValue else {return}
-        lastBuffer=buffer
-        encode(buffer,sb.presentationTimeStamp,content:true)
+        let pts=sb.presentationTimeStamp
+        guard pts.isValid else {return}
+        if interactiveRTC {
+            pendingLock.lock()
+            let schedule=pending == nil
+            pending=(buffer,pts,received)
+            pendingLock.unlock()
+            if schedule {queue.async { [weak self] in self?.drainLatest() }}
+        } else {
+            lastBuffer=buffer
+            encode(buffer,pts,content:true,received:received)
+        }
     }
-    private func encode(_ buffer:CVPixelBuffer,_ timestamp:CMTime,content:Bool) {
+    private func encode(_ buffer:CVPixelBuffer,_ timestamp:CMTime,content:Bool,received:UInt64=0) {
         guard timestamp.isValid else {return}
         let t=lastTimestamp.isValid && timestamp<=lastTimestamp ? lastTimestamp+CMTime(value:1,timescale:90000) : timestamp
         lastTimestamp=t
@@ -375,10 +461,49 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         let key = forceKey || t.seconds-lastIDR >= Double(keySeconds)
         if key {lastIDR=t.seconds;forceKey=false}
         let opts = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame:true] as CFDictionary : nil
+        if content {frameTimes?.begin(t,received:received)}
         submit(buffer,t,opts)
         armRefresh(cadence.delay(forceKey:false))
     }
 }
+// A dedicated pipe lets the receiving display move its pointer even while
+// ScreenCaptureKit has no new video frames. Never send global coordinates.
+final class PanelPointer {
+    private let timer = DispatchSource.makeTimerSource(queue:DispatchQueue(label:"remote.pointer",qos:.userInteractive))
+    private var previous:UInt64?
+    private var changedAt = 0.0
+    private var sentAt = 0.0
+    private var slow = false
+    private func read() -> UInt64 {
+        guard CGDisplayIsActive(mainID) != 0, CGDisplayBounds(mainID) == bounds,
+              let pt=CGEvent(source:nil)?.location, bounds.contains(pt) else {return 0}
+        func unit(_ v:CGFloat,_ size:CGFloat) -> UInt64 {
+            UInt64(min(65535,max(0,(v*65535/max(1,size-1)).rounded())))
+        }
+        return 1<<32 | unit(pt.x-bounds.minX,bounds.width)<<16 | unit(pt.y-bounds.minY,bounds.height)
+    }
+    private func sample() {
+        let now=ProcessInfo.processInfo.systemUptime, v=read()
+        if previous != v { changedAt=now }
+        let idle=now-changedAt>0.6
+        if idle != slow {
+            slow=idle
+            timer.schedule(deadline:.now() + .milliseconds(idle ? 8 : 4),repeating:.milliseconds(idle ? 8 : 4),leeway:.milliseconds(1))
+        }
+        if previous==v && (v==0 || now-sentAt<0.5) {return}
+        var be=v.bigEndian
+        let written=withUnsafeBytes(of:&be){ p in Darwin.write(3,p.baseAddress!.advanced(by:3),5) }
+        if written==5 {previous=v;sentAt=now}
+        else if errno != EINTR && errno != EAGAIN {timer.cancel()}
+    }
+    func start() {
+        _ = fcntl(3,F_SETFL,O_NONBLOCK)
+        timer.schedule(deadline:.now(),repeating:.milliseconds(4),leeway:.milliseconds(1))
+        timer.setEventHandler { [weak self] in self?.sample() }
+        timer.resume()
+    }
+}
+let panelPointer = separatePointer ? PanelPointer() : nil
 let args=CommandLine.arguments
 let mode = args.dropFirst().first ?? ""
 if mode=="--probe" {
@@ -391,7 +516,8 @@ if mode=="--probe" {
         let b=CGDisplayBounds(id), m=CGDisplayCopyDisplayMode(id)
         if b.isEmpty || (id != mainID && CGDisplayIsInMirrorSet(id) != 0) { continue }
         panels.append(["ID":String(id),"Width":m?.pixelWidth ?? Int(b.width),"Height":m?.pixelHeight ?? Int(b.height),
-            "Hz":Int(m?.refreshRate ?? 0),"Left":Int(b.minX),"Top":Int(b.minY),"Primary":id==mainID])
+            "Hz":Int(m?.refreshRate ?? 0),"Left":Int(b.minX),"Top":Int(b.minY),"Primary":id==mainID,
+            "PointWidth":Int(b.width),"PointHeight":Int(b.height)])
     }
     let fallback = CGDisplayModelNumber(mainID) == 0x76697274 && CGDisplayVendorNumber(mainID) == 0x756e6b6e
     let state:[String:Any]=["Panels":panels,"Headless":fallback,"screen":CGPreflightScreenCaptureAccess(),"input":AXIsProcessTrusted(),
@@ -408,6 +534,7 @@ if mode=="--test" {
 }
 if mode=="--stream" {
     let c=Capture()
+    panelPointer?.start()
     Task {
         do {try await c.start(Int(args[2])!,Int(args[3])!,Int(args[4])!)}
         catch {err(error.localizedDescription);exit(1)}

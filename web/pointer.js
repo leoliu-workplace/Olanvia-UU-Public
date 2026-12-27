@@ -37,7 +37,7 @@ function cancelMotion(s) {
 function positionPacket(s, e) {
   if (s.inputVersion !== 1) return JSON.stringify(e)
   const buf = new DataView(new ArrayBuffer(13))
-  buf.setUint8(0, 0x4d)
+  buf.setUint8(0, e.side ? 0x58 : 0x4d)
   buf.setUint32(1, e.seq)
   buf.setUint32(5, e.after)
   buf.setUint16(9, Math.round(clamp(e.x) * 65535))
@@ -48,6 +48,12 @@ function positionPacket(s, e) {
 // Keep just one correction. An ongoing drag may also use the idle control
 // channel at most once per fallback interval, always with the newest sequence.
 const correctionMs = 36
+function motionDeadline(s) {
+  // A clean local path can repair a lost last move within one refresh.
+  // Retain the conservative interval on unknown or congested connections.
+  return s.lowDelay && Number.isFinite(s.rtt) && s.rtt >= 0 && s.rtt <= 24 &&
+    s.control?.bufferedAmount === 0 ? 16 : correctionMs
+}
 function correctMotion(s) {
   s.settleTimer = null
   const e = s.correction
@@ -70,7 +76,7 @@ function flushMotion(s) {
   const now = performance.now()
   const wait = 4 - (now - s.lastMotion)
   const blocked = !link || link.bufferedAmount > 64 || (s.correction && link === s.control)
-  if (blocked && s.correction) s.rescueAt ??= now + correctionMs
+  if (blocked && s.correction) s.rescueAt ??= now + motionDeadline(s)
   else s.rescueAt = null
   if (wait > 0.25 || blocked) {
     s.flushTimer = setTimeout(() => flushMotion(s), wait > 0.25 ? Math.ceil(wait) : 4)
@@ -98,8 +104,9 @@ function send(e) {
       e.after = s.barrier
       if (s.transport === 'rtc') {
         s.correction = e
-        s.settleAt = performance.now() + correctionMs
-        if (!s.settleTimer) s.settleTimer = setTimeout(() => correctMotion(s), correctionMs)
+        const delay = motionDeadline(s)
+        s.settleAt = performance.now() + delay
+        if (!s.settleTimer) s.settleTimer = setTimeout(() => correctMotion(s), delay)
       }
     }
     s.pending = e
@@ -126,6 +133,12 @@ function send(e) {
   transmit(s, channel(s), JSON.stringify(e))
 }
 function paintPointer(s) {
+  if (s.cross?.mode) {
+    stage.classList.remove('local-pointer')
+    touchCursor.hidden = s.cross.side || !s.localCursor
+    updateCursor()
+    return
+  }
   // The OS cursor stays on the hardware cursor path, independent of the video.
   const remote = s.panelCursor && s.remotePoint && !document.hidden
   stage.classList.toggle('local-pointer', !!s.localCursor && !s.view && (!s.panelCursor || s.mouse))
