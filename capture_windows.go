@@ -59,10 +59,61 @@ func buildFF(sp winEncoder, fps, rate int, lowDelay bool) []string {
 	return append(args, "-an", "-bf", "0", "-g", strconv.Itoa(min(60, fps)), "-b:v", strconv.Itoa(target)+"k", "-maxrate", fmt.Sprint(rate)+"M", "-bufsize", fmt.Sprint(rate*100)+"k", "-fps_mode", "passthrough", "-flush_packets", "1", "-f", "rtp", "-payload_type", "102")
 }
 
+// SendInput can block for several frames while the foreground program or
+// input method is busy. Keep one bounded, ordered worker for this controller.
+// Coalesce only adjacent moves. Never let a slow edit block the RTC reader,
+// loss recovery or media feedback, or outlive this control session.
+func (s *Session) startWindowsInput(apply func(Event)) func(Event) {
+	s.inMu.Lock()
+	defer s.inMu.Unlock()
+	if s.ctx.Err() != nil || s.opt.View {
+		return func(Event) {}
+	}
+	q := newNativeInput(s.close)
+	// A WebSocket reply may wait behind a video write. Keep the input
+	// worker independent of that wait and retain only anonymous receipts.
+	var replies chan func()
+	if s.opt.Keyboard == 1 {
+		replies = make(chan func(), 64)
+		go func() {
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case reply := <-replies:
+					reply()
+				}
+			}
+		}()
+	}
+	done := make(chan struct{})
+	s.inputDone = done
+	s.control = q.push
+	go func() {
+		defer close(done)
+		defer apply(Event{T: "release"})
+		q.run(s.ctx, func(e Event) error {
+			if s.ctx.Err() == nil {
+				if e.receipt != nil && replies != nil {
+					reply := e.receipt.reply
+					e.receipt.reply = func(data []byte) {
+						select {
+						case replies <- func() { reply(data) }:
+						default: // client times out explicitly, never replays input
+						}
+					}
+				}
+				apply(e)
+			}
+			return nil
+		})
+	}()
+	return q.push
+}
+
 func capture(s *Session, emit videoSink) error {
 	d := s.panel
-	input := controller(d, s.cross)
-	s.setInput(input)
+	input := s.startWindowsInput(controller(s.ctx, d, s.cross))
 	h := s.opt.Height & ^1
 	w := (h * d.Width / d.Height) & ^1
 	var timeline streamSwitch

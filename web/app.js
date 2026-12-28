@@ -242,7 +242,7 @@ function settings() {
  ${data.KeyWake === false ? '' : shortcut('boot', 'lock-keyhole', 'Mac 开机解锁', 'KeyWake · 首次登录与备用方式')}
  ${shortcut('install', 'smartphone', '添加到主屏幕', 'iPhone 与 iPad')}${shortcut('network', 'network', '连接与安全', 'Tailscale · ' + (prefs.transport === 'auto' ? '自动选择' : prefs.transport === 'rtc' ? 'WebRTC' : '兼容模式'))}
  ${data.Local ? shortcut('pairing', 'qr-code', '手机配对', '用 iPhone 扫描二维码') + shortcut(mine.Paused ? 'resume' : 'pause', 'power', '允许远程访问本机', mine.Paused ? '已暂停，点击恢复' : '已开启，点击暂停') + shortcut('revoke', 'unlink', '撤销手机配对', '使通过本入口配对的设备重新验证') : shortcut('logout', 'log-out', '取消此设备配对', '下次连接需要重新验证')}
- </div><div class="foot">Olanvia UU · 0.4.4</div>`
+ </div><div class="foot">Olanvia UU · 0.4.5</div>`
 }
 function render() {
   if (locked) {
@@ -342,7 +342,8 @@ function dialog(title, content, type = '') {
 }
 function hideDialog() {
   if (modal === 'boot') wakeUI.dispose()
-  if (modal === 'pair' || modal === 'boot') $('#sheet').replaceChildren()
+  if (modal === 'compose' && $('#message')) $('#message').value = ''
+  if (modal === 'pair' || modal === 'boot' || modal === 'compose') $('#sheet').replaceChildren()
   modal = ''
   $('#backdrop').hidden = true
 }

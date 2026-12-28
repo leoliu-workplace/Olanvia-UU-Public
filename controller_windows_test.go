@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 )
 
@@ -81,4 +83,200 @@ func TestWindowsUnicodeTextBatches(t *testing.T) {
 		t.Fatal("partial insertion must not replay text")
 	}
 	sendUnicodeText("", func([]keyboardInput) int { t.Fatal("empty input sent"); return 0 })
+}
+
+func TestMobileTapAndReceipts(t *testing.T) {
+	var calls [][]keyboardInput
+	accepted := -1
+	send := func(input []keyboardInput) int {
+		calls = append(calls, append([]keyboardInput(nil), input...))
+		if accepted >= 0 {
+			n := accepted
+			accepted = -1
+			return n
+		}
+		return len(input)
+	}
+	s := &Session{ctx: context.Background(), opt: Request{Keyboard: 1}}
+	s.setInput(windowsController(Panel{}, nil, nil, func(uint16, uint16, uint32) {}, send))
+	var replies []string
+	reply := func(b []byte) { replies = append(replies, string(b)) }
+	event := func(wire string) { s.receive([]byte(wire), reply) }
+	event("{\"t\":\"tap\",\"code\":\"KeyC\",\"mods\":3,\"inputID\":4}")
+	if len(calls) != 1 || len(calls[0]) != 6 || len(replies) != 1 || replies[0] != "{\"t\":\"input\",\"inputID\":4,\"ok\":true}" {
+		t.Fatalf("tap receipt shape %v", replies)
+	}
+	for i, k := range []uint16{162, 160, 67, 67, 160, 162} {
+		v := calls[0][i]
+		if v.VK != k || v.Type != 1 || (v.Flags&2 != 0) != (i >= 3) {
+			t.Fatal("modifier order")
+		}
+	}
+	calls = nil
+	accepted = 1
+	event("{\"t\":\"tap\",\"code\":\"ArrowRight\",\"mods\":8,\"inputID\":5}")
+	if len(calls) != 2 || len(calls[1]) != 1 || calls[1][0].VK != 91 || calls[1][0].Flags != 3 ||
+		replies[1] != "{\"t\":\"input\",\"inputID\":5,\"ok\":false}" {
+		t.Fatal("modifier repair or failure receipt")
+	}
+	calls = nil
+	event("{\"t\":\"text\",\"text\":\"输入🧭\",\"inputID\":6}")
+	if len(calls) != 1 || len(calls[0]) != 8 || replies[2] != "{\"t\":\"input\",\"inputID\":6,\"ok\":true}" {
+		t.Fatal("Unicode receipt contained extra data")
+	}
+	accepted = 0
+	event("{\"t\":\"text\",\"text\":\"private\",\"inputID\":7}")
+	if replies[3] != "{\"t\":\"input\",\"inputID\":7,\"ok\":false}" {
+		t.Fatal("OS rejection was not reported")
+	}
+	s.setInput(nil)
+	event("{\"t\":\"text\",\"text\":\"warmup\",\"inputID\":8}")
+	if replies[4] != "{\"t\":\"input\",\"inputID\":8,\"ok\":false}" {
+		t.Fatal("warmup input")
+	}
+}
+
+func TestKeyboardWireGuards(t *testing.T) {
+	actions := 0
+	replies := 0
+	s := &Session{ctx: context.Background(), opt: Request{Keyboard: 1}}
+	s.setInput(func(e Event) { actions++; e.confirm(true) })
+	reply := func([]byte) { replies++ }
+	for _, wire := range []string{
+		"{\"t\":\"tap\",\"code\":\"KeyX\",\"mods\":16,\"inputID\":3}",
+		"{\"t\":\"tap\",\"code\":\"KeyX\"}",
+		"{\"t\":\"tap\",\"code\":\"KeyX\",\"seq\":4,\"inputID\":3}",
+		"{\"t\":\"tap\",\"code\":\"KeyX\",\"text\":\"ignored\",\"inputID\":3}",
+	} {
+		s.receive([]byte(wire), reply)
+	}
+	tap := []byte("{\"t\":\"tap\",\"code\":\"KeyX\",\"inputID\":3}")
+	s.receiveChannel(tap, reply, false)
+	s.opt.View = true
+	s.receive(tap, reply)
+	s.receive([]byte("{\"t\":\"text\",\"text\":\"q\",\"inputID\":4}"), reply)
+	s.opt.View = false
+	s.opt.Keyboard = 0
+	s.receive(tap, reply)
+	if actions != 0 || replies != 0 {
+		t.Fatal("non-negotiated or read-only control")
+	}
+	s.receive([]byte("{\"t\":\"text\",\"text\":\"legacy\",\"inputID\":4}"), reply)
+	if actions != 1 || replies != 0 {
+		t.Fatal("legacy text format broken")
+	}
+}
+
+func TestWindowsTapRepair(t *testing.T) {
+	for n := 0; n <= 10; n++ {
+		var down = map[uint16]bool{}
+		writes := 0
+		ok := windowsTap(Event{Code: "ArrowRight", Modifiers: 15}, nil, func(in []keyboardInput) int {
+			writes++
+			if writes == 1 {
+				in = in[:n]
+			}
+			for _, k := range in {
+				if k.Flags&2 == 0 {
+					if writes > 1 || down[k.VK] {
+						t.Fatal("unexpected repeat")
+					}
+					down[k.VK] = true
+				} else {
+					if !down[k.VK] {
+						t.Fatal("unrelated release")
+					}
+					delete(down, k.VK)
+				}
+			}
+			return len(in)
+		})
+		if ok != (n == 10) || len(down) > 0 {
+			t.Fatalf("partial %d", n)
+		}
+	}
+	held := map[uint16]uint32{162: 0}
+	if !windowsTap(Event{Code: "KeyA", Modifiers: 1}, held, func(b []keyboardInput) int {
+		if len(b) != 2 || b[0].VK != 65 {
+			t.Fatal("held Ctrl touched")
+		}
+		return len(b)
+	}) {
+		t.Fatal("tap failed")
+	}
+	for _, bad := range []string{"MetaLeft", "ShiftRight", "FakeKey", "ControlLeft"} {
+		if windowsTap(Event{Code: bad}, nil, nil) {
+			t.Fatal("unrecognized tap accepted")
+		}
+	}
+}
+
+func TestWindowsInputDoesNotBlockControl(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Session{ctx: ctx, cancel: cancel, opt: Request{Keyboard: 1}}
+	gate := make(chan struct{})
+	seen := make(chan string, 9)
+	s.startWindowsInput(func(e Event) {
+		seen <- e.T
+		if e.T == "text" {
+			<-gate
+		}
+		e.confirm(true)
+	})
+	defer func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+		s.close()
+	}()
+	ack := make(chan string, 2)
+	s.receive([]byte("{\"t\":\"text\",\"text\":\"a\",\"inputID\":1}"), func(b []byte) { ack <- string(b) })
+	check := func(kind string) {
+		select {
+		case x := <-seen:
+			if x != kind {
+				t.Fatalf("got %q expected %q", x, kind)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("missing %q", kind)
+		}
+	}
+	check("text")
+	advanced := make(chan struct{})
+	go func() {
+		for i := 0; i < 300; i++ {
+			s.push(Event{T: "move", X: float64(i) / 300})
+		}
+		s.push(Event{T: "button", Down: true})
+		s.push(Event{T: "move"})
+		s.push(Event{T: "button"})
+		s.receive([]byte("{\"t\":\"ping\"}"), func(b []byte) {})
+		close(advanced)
+	}()
+	select {
+	case <-advanced:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("slow edit stalled the input channel")
+	}
+	select {
+	case <-ack:
+		t.Fatal("acknowledged before OS submission")
+	default:
+	}
+	close(gate)
+	for _, kind := range []string{"move", "button", "move", "button"} {
+		check(kind)
+	}
+	select {
+	case b := <-ack:
+		if b != "{\"t\":\"input\",\"inputID\":1,\"ok\":true}" {
+			t.Fatal("invalid delayed receipt")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing delayed receipt")
+	}
+	s.close()
+	check("release")
 }

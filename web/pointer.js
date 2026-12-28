@@ -49,16 +49,27 @@ function positionPacket(s, e) {
 // channel at most once per fallback interval, always with the newest sequence.
 const correctionMs = 36
 function motionDeadline(s) {
-  // A clean local path can repair a lost last move within one refresh.
-  // Retain the conservative interval on unknown or congested connections.
-  return s.lowDelay && Number.isFinite(s.rtt) && s.rtt >= 0 && s.rtt <= 24 &&
-    s.control?.bufferedAmount === 0 ? 16 : correctionMs
+  if (!s.lowDelay || !Number.isFinite(s.rtt) || s.rtt < 0 ||
+      s.control?.bufferedAmount !== 0) return correctionMs
+  if (s.rtt <= 24) return 16
+  // Moderate, steady Wi-Fi need not jump straight from 16 to 36 ms.
+  const samples = s.rttWindow
+  if (s.rtt > 64 || !samples || samples.length < 5) return correctionMs
+  for (let i = samples.length - 5; i < samples.length; i++)
+    if (samples[i] > 72 || Math.abs(samples[i] - s.rtt) > 20) return correctionMs
+  return 24
 }
 function correctMotion(s) {
   s.settleTimer = null
   const e = s.correction
   if (s !== live || !s.ready || s.view || !e || e.seq !== s.seq || e.after !== s.barrier) return
   const now = performance.now()
+  // The pointer channel may drain in the same turn as the short rescue
+  // timer. Prefer it while there is still time for the final correction.
+  if (s.pending && now < s.settleAt && s.pointer?.readyState === 'open' && s.pointer.bufferedAmount <= 64) {
+    clearTimeout(s.flushTimer)
+    flushMotion(s)
+  }
   const wait = Math.min(s.settleAt, s.rescueAt ?? Infinity) - now
   const control = channel(s)
   if (wait > 0 || !control || control.bufferedAmount !== 0) {
@@ -66,6 +77,7 @@ function correctMotion(s) {
     return
   }
   transmit(s, control, positionPacket(s, e))
+  s.lastCorrection = now
   if (s.pending) s.lastMotion = now
   cancelMotion(s)
 }
@@ -76,8 +88,24 @@ function flushMotion(s) {
   const now = performance.now()
   const wait = 4 - (now - s.lastMotion)
   const blocked = !link || link.bufferedAmount > 64 || (s.correction && link === s.control)
-  if (blocked && s.correction) s.rescueAt ??= now + motionDeadline(s)
-  else s.rescueAt = null
+  if (blocked && s.correction) {
+    if (s.rescueAt == null) {
+      const deadline = motionDeadline(s)
+      let first = deadline
+      if (deadline < correctionMs && channel(s) && now - (s.lastCorrection ?? -Infinity) >= deadline) {
+        // Don't stall the first movement after an idle period just because
+        // the unordered channel hasn't opened. Allow a busy channel a short
+        // chance to drain. Continued drags retain the usual rescue cap.
+        first = link === s.control ? 0 : 8
+      }
+      s.rescueAt = now + first
+      if (first < deadline) {
+        clearTimeout(s.settleTimer)
+        if (!first) return correctMotion(s)
+        s.settleTimer = setTimeout(() => correctMotion(s), first)
+      }
+    }
+  } else s.rescueAt = null
   if (wait > 0.25 || blocked) {
     s.flushTimer = setTimeout(() => flushMotion(s), wait > 0.25 ? Math.ceil(wait) : 4)
     return
@@ -86,6 +114,13 @@ function flushMotion(s) {
   s.pending = null
   s.lastMotion = now
   transmit(s, link, positionPacket(s, e))
+}
+function resumeCorrection(s) {
+  if (s !== live || !s.correction || !s.settleTimer || !s.lowDelay ||
+      s.control?.bufferedAmount !== 0) return
+  if (performance.now() < Math.min(s.settleAt, s.rescueAt ?? Infinity)) return
+  clearTimeout(s.settleTimer)
+  correctMotion(s)
 }
 function send(e) {
   const s = live

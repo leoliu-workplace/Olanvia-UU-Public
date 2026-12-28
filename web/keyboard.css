@@ -1,13 +1,13 @@
 /* The dismiss button and the group selector never enter the scroll rail. */
 #viewer.typing {
-  --key-height: 108px;
+  --key-height: 158px;
   --key-bottom: calc(var(--sab) + 7px);
 }
 #viewer.typing.soft-keys {
   --key-bottom: 5px;
 }
 #viewer.typing.compact-keys {
-  --key-height: 58px;
+  --key-height: 108px;
 }
 #viewer.typing #stage {
   bottom: calc(var(--key-bottom) + var(--key-height) + 5px);
@@ -24,8 +24,8 @@
   transform: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-rows: 44px 44px;
-  grid-template-areas: "groups mode close" "rail rail rail";
+  grid-template-rows: 44px 44px 44px;
+  grid-template-areas: "groups mode close" "input input input" "rail rail rail";
   align-items: center;
   gap: 6px 8px;
   overflow: hidden;
@@ -178,21 +178,105 @@
 #keys #keyRow button:active {
   background: #ffffff38;
 }
-#viewer.typing #ime {
-  inset: auto auto var(--key-bottom) 45%;
-  width: 1px;
-  height: 16px;
-  padding: 0;
-  caret-color: transparent;
+#imeLine {
+  grid-area: input;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+#viewer.pc-keys #imeLine {
+  display: none;
+}
+#imeBox {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #0c101c77;
+  box-shadow: inset 0 0 0 1px #ffffff21;
+}
+#imeBox:focus-within {
+  box-shadow: inset 0 0 0 1px #a9cfff75;
+}
+#keys #ime {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 32px 0 12px;
+  border: 0;
+  outline: 0;
+  appearance: none;
+  background: transparent;
+  color: white;
+  caret-color: #98caff;
+  font: inherit;
+  font-size: 16px;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: manipulation;
+}
+#imeHint, #imeStatus {
+  position: absolute;
+  pointer-events: none;
+}
+#imeHint {
+  left: 17px;
+  right: 29px;
+  font-size: 13px;
+  color: #b2bdd0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#imeStatus {
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  color: #b7d6ff;
+  font-style: normal;
+  line-height: 14px;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: center;
+}
+#imeStatus[data-state="ok"]::after { content: '✓'; }
+#imeStatus[data-state="wait"]::after { content: '…'; }
+#imeStatus[data-state="error"] { color: #ffbd9b; }
+#imeStatus[data-state="error"]::after { content: '!'; }
+#keys #imeWhole {
+  height: 44px;
+  border-radius: 14px;
+  padding: 0 15px;
+  background: #b4d5ff24;
+  font-size: 13px;
+  color: #dcecff;
+  font-weight: 600;
 }
 #viewer.compact-keys #keys {
   grid-template-columns: clamp(156px, 23%, 200px) minmax(72px, 1fr) auto auto;
-  grid-template-rows: 44px;
-  grid-template-areas: "groups rail mode close";
+  grid-template-rows: 44px 44px;
+  grid-template-areas: "groups rail mode close" "input input input input";
   border-radius: 22px;
 }
 #viewer.compact-keys #keyGroups {
   width: 100%;
+}
+#viewer.compact-keys.narrow-height:not(.pc-keys) {
+  --key-height: 58px;
+}
+#viewer.compact-keys.narrow-height:not(.pc-keys) #keys {
+  grid-template-columns: minmax(125px, 1fr) minmax(65px, 1fr) minmax(163px, 1.55fr) auto auto;
+  grid-template-rows: 44px;
+  grid-template-areas: "groups rail input mode close";
+}
+#viewer.narrow-height #imeWhole {
+  padding-inline: 8px;
 }
 /* In computer mode the in-page key grid replaces the system keyboard.
    Keep the first two rows reachable throughout native keyboard animation. */

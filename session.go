@@ -34,6 +34,7 @@ type Session struct {
 	last                           atomic.Int64
 	inMu                           sync.Mutex
 	control                        func(Event)
+	inputDone                      <-chan struct{} // Windows releases held input before a new controller can enter
 	motion                         inputOrder
 	heldAt                         time.Time // protected by inMu, refreshed by the ordered channel
 	playout                        atomic.Bool
@@ -67,21 +68,46 @@ type Event struct {
 	After     uint32  `json:"after,omitempty"`
 	Side      bool    `json:"side,omitempty"`
 	Rate      int     `json:"rate,omitempty"`
-	urgent    bool    // only set by the local RTCP reader
-	delivered int     // recent transport feedback, never accepted from a client command
+	InputID   uint32  `json:"inputID,omitempty"`
+	Modifiers uint8   `json:"mods,omitempty"`
+	receipt   *inputReceipt
+	urgent    bool // only set by the local RTCP reader
+	delivered int  // recent transport feedback, never accepted from a client command
+}
+
+// A receipt confirms OS submission only. Never echo or log the key, the
+// text, the active window or the contents of another application.
+type inputReceipt struct {
+	id    uint32
+	reply func([]byte)
+}
+
+func (e Event) confirm(ok bool) {
+	if e.receipt == nil {
+		return
+	}
+	b, _ := json.Marshal(struct {
+		T  string `json:"t"`
+		ID uint32 `json:"inputID"`
+		OK bool   `json:"ok"`
+	}{"input", e.receipt.id, ok})
+	e.receipt.reply(b)
 }
 
 func (s *Session) getEncoder() string      { v, _ := s.encoder.Load().(string); return v }
 func (s *Session) setInput(fn func(Event)) { s.inMu.Lock(); defer s.inMu.Unlock(); s.control = fn }
 func (s *Session) push(e Event) {
 	s.inMu.Lock()
+	if s.ctx.Err() != nil || s.opt.View && e.T != "idr" && e.T != "rate" {
+		s.inMu.Unlock()
+		return
+	}
+	if s.control == nil {
+		s.inMu.Unlock()
+		e.confirm(false)
+		return
+	}
 	defer s.inMu.Unlock()
-	if s.ctx.Err() != nil || s.control == nil {
-		return
-	}
-	if s.opt.View && e.T != "idr" && e.T != "rate" {
-		return
-	}
 	// Media feedback is scoped to this one stream, including a view-only one.
 	// Never forward any input fields supplied alongside a feedback command.
 	if e.T == "rate" {
@@ -148,11 +174,15 @@ func (s *Session) releaseSilentInput(now time.Time, disconnected bool) {
 func (s *Session) close() {
 	s.once.Do(func() {
 		s.inMu.Lock()
-		if s.control != nil {
+		if s.control != nil && s.inputDone == nil {
 			s.control(Event{T: "release"})
 		}
 		s.cancel()
+		done := s.inputDone
 		s.inMu.Unlock()
+		if done != nil {
+			<-done
+		}
 		state.Lock()
 		if s.panel.Primary {
 			state.lastPrimaryEnd = time.Now()
@@ -208,11 +238,19 @@ func (s *Session) receiveChannel(b []byte, reply func([]byte), ordered bool) {
 	}
 	switch e.T {
 	case "button", "key", "text", "move", "wheel", "release", "idr", "rate":
+	case "tap":
+		if s.opt.Keyboard != 1 || s.opt.View || e.InputID == 0 || e.Modifiers > 15 ||
+			e.Code == "" || e.Text != "" || e.Down || e.Seq != 0 {
+			return
+		}
 	default:
 		return
 	}
 	if e.X < 0 || e.X > 1 || e.Y < 0 || e.Y > 1 || e.B < 0 || e.B > 2 || e.DX < -4000 || e.DX > 4000 || e.DY < -4000 || e.DY > 4000 || len(e.Text) > 4096 || len(e.Code) > 30 {
 		return
+	}
+	if (e.T == "tap" || e.T == "text") && s.opt.Keyboard == 1 && !s.opt.View && e.InputID != 0 && reply != nil {
+		e.receipt = &inputReceipt{id: e.InputID, reply: reply}
 	}
 	s.push(e)
 }
@@ -272,6 +310,9 @@ func start(q Request) Reply {
 	if q.InputVersion != 1 || q.View {
 		q.InputVersion = 0
 	}
+	if q.Keyboard != 1 || me.ID != "win" || q.View {
+		q.Keyboard = 0
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{ctx: ctx, cancel: cancel, id: token(24), opt: q, panel: panel, ticket: token(32)}
 	s.cross = adjacentPanel(d, panel, q)
@@ -326,7 +367,7 @@ func start(q Request) Reply {
 	}()
 	log.Printf("session %s %dp %dfps %dMbps, view=%v", q.Transport, q.Height, q.FPS, q.Rate, q.View)
 	if q.Transport == "ws" {
-		return Reply{Session: s.id, Ticket: s.ticket, LocalCursor: q.LocalCursor, InputVersion: q.InputVersion, ReconnectEpoch: epoch, CrossPanel: s.cross}
+		return Reply{Session: s.id, Ticket: s.ticket, LocalCursor: q.LocalCursor, InputVersion: q.InputVersion, Keyboard: q.Keyboard, ReconnectEpoch: epoch, CrossPanel: s.cross}
 	}
 	answer, err := s.rtc(q.SDP)
 	if err != nil {
@@ -334,7 +375,7 @@ func start(q Request) Reply {
 		s.close()
 		return Reply{Error: "WebRTC 协商失败"}
 	}
-	return Reply{Session: s.id, SDP: answer, LocalCursor: q.LocalCursor, PanelCursor: q.PanelCursor, InputVersion: q.InputVersion, ReconnectEpoch: epoch, CrossPanel: s.cross}
+	return Reply{Session: s.id, SDP: answer, LocalCursor: q.LocalCursor, PanelCursor: q.PanelCursor, InputVersion: q.InputVersion, Keyboard: q.Keyboard, ReconnectEpoch: epoch, CrossPanel: s.cross}
 }
 func (s *Session) run(send videoSink, notify func([]byte)) {
 	if !s.started.CompareAndSwap(false, true) {

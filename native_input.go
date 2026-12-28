@@ -5,9 +5,9 @@ import (
 	"sync"
 )
 
-// nativeInput isolates the Mac helper's stdin from the session lock and
-// network callbacks. Merge consecutive positions, never cross a click, key,
-// scroll or release. A wedged helper fails closed instead of growing a backlog.
+// Isolate the Mac helper's stdin and Windows input APIs from the session lock
+// and network callbacks. Merge consecutive positions, never cross a click,
+// key, scroll or release. A wedged sink fails closed without an unbounded queue.
 type nativeInput struct {
 	mu          sync.Mutex
 	queue       [64]Event

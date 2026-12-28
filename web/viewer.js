@@ -114,6 +114,10 @@ function controlMsg(s, d) {
   let m
   try { m = JSON.parse(d) } catch { return }
   if (!m || typeof m.t !== 'string') return
+  if (m.t === 'input') {
+    if (Number.isInteger(m.inputID) && typeof m.ok === 'boolean') s.keyReceipts?.get(m.inputID)?.finish(m.ok)
+    return
+  }
   if (m.t === 'error') {
     disconnect()
     toast(m.error)
@@ -190,6 +194,7 @@ async function negotiate(s, fields) {
     LocalCursor: !secondary && !s.view && prefs.localCursor !== false,
     PanelCursor: wantPanelCursor,
     InputVersion: s.view ? 0 : 1,
+    Keyboard: !s.view && s.d.ID === 'win' ? 1 : 0,
     LowDelay: prefs.lowDelay !== false,
     Adaptive: !!s.adaptiveRate,
     Timing: s.transport === 'rtc',
@@ -209,6 +214,7 @@ async function negotiate(s, fields) {
   s.panelCursor = wantPanelCursor && res.PanelCursor === true
   s.localCursor = !s.view && (secondary ? s.panelCursor : res.LocalCursor === true)
   s.inputVersion = !s.view && res.InputVersion === 1 ? 1 : 0
+  s.keyboardV1 = !s.view && s.d.ID === 'win' && res.Keyboard === 1
   configureCross(s, res.CrossPanel)
   if (s.inputVersion === 1) previousHosts.delete(s.d.ID)
   paintPointer(s)
@@ -246,6 +252,8 @@ async function rtc(s) {
     }
   }
   s.control = pc.createDataChannel('control', { ordered: true })
+  s.control.bufferedAmountLowThreshold = 0
+  s.control.onbufferedamountlow = () => resumeCorrection(s)
   s.pointer = pc.createDataChannel('pointer', { ordered: false, maxRetransmits: 0 })
   s.pointer.bufferedAmountLowThreshold = 32
   s.pointer.onbufferedamountlow = () => {
@@ -961,6 +969,8 @@ async function disconnect(restart = false) {
   release()
   send({ t: 'bye' })
   live = null
+  for (const item of s.keyReceipts?.values() || []) clearTimeout(item.timer)
+  s.keyReceipts?.clear()
   stage.classList.remove('local-pointer')
   delete stage.dataset.pointerOs
   touchCursor.hidden = true
@@ -1340,16 +1350,19 @@ async function liveAction(a, id) {
       handleKeyAction(a, id)
       break
     case 'paste':
+      if (!live?.ready || live.view || document.hidden) break
       dialog(
-        '发送文字',
-        '<textarea id="message" maxlength="1000" rows="5" placeholder="输入或粘贴要发送到远端的文字"></textarea>' +
-          action('sendText', '发送到当前光标位置', 'btn full'),
+        '整段输入',
+        '<p>先点电脑上的输入框。文字只会写到光标处，不会自动按回车。</p>' +
+        '<textarea id="message" aria-label="整段输入" autocomplete="off" autocorrect="off" spellcheck="false" ' +
+        'maxlength="1000" rows="4" placeholder="在这里输入或粘贴文字"></textarea>' +
+        '<p id="messageResult" role="status" hidden></p>' +
+        action('sendText', '写入电脑', 'btn full'), 'compose',
       )
-      $('#message').focus()
+      $('#message').focus({preventScroll:true})
       break
     case 'sendText':
-      send({ t: 'text', text: $('#message').value })
-      hideDialog()
+      sendComposedText()
       break
     case 'play':
       await video.play()

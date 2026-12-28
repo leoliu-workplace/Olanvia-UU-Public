@@ -1,6 +1,6 @@
 // Keep code and styles tied to the HTML release. The previous worker must
 // let newly deployed URLs reach the network before this worker takes over.
-const revision = '2026.12.27-27'
+const revision = '2026.12.28-28'
 const version = 'olanvia-ui-' + revision
 const files = [
   '/',

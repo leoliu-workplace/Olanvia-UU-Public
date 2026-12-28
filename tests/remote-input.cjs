@@ -12,7 +12,7 @@ function fixture(){
     window.dispatchEvent(new Event('resize'))
   }
   Object.defineProperty(window,'visualViewport',{value:vv})
-  Object.defineProperty(navigator,'platform',{value:'MacIntel'})
+  Object.defineProperty(navigator,'platform',{get:()=>Math.min(screen.width,screen.height)<600?'iPhone':'MacIntel'})
   Object.defineProperty(navigator,'maxTouchPoints',{value:5})
   Object.defineProperty(navigator,'standalone',{value:true})
   resizeRemote(innerHeight)
@@ -131,6 +131,91 @@ async function inspectCursor(p,id) {
   if(id==='mac')assert(info.dark>info.light)
   else {assert(info.light>info.dark&&info.wait&&info.busy);assert.equal(info.hand,'#fff')}
 }
+async function mobileCommitChecks(p, input) {
+  const actual=await p.evaluate(async()=>{
+    const results=[]
+    const run=async (action)=>{
+      armIME()
+      action()
+      await new Promise(resolve=>setTimeout(resolve,26))
+      results.push(drain())
+    }
+    const marked=()=>{
+      ime.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+      typeInput('pin','insertCompositionText',true)
+    }
+    const end=data=>ime.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data}))
+    const before=(data,cancelable=true)=>ime.dispatchEvent(new InputEvent('beforeinput',
+      {bubbles:true,cancelable,inputType:'insertText',data}))
+    await run(()=>ime.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'a'})))
+    await run(()=>before('b'))
+    await run(()=>{before('c');typeInput('c');before('c')})
+    await run(()=>{before('d',false);typeInput('d')})
+    await run(()=>{marked();end('');typeInput('拼','insertFromComposition')})
+    await run(()=>{marked();typeInput('拼','insertFromComposition');end('')})
+    await run(()=>{marked();end('')})
+    await run(()=>{marked();end('拼');setTimeout(()=>typeInput('拼','insertFromComposition'),8)})
+    await run(()=>{typeInput('a');typeInput('a')})
+    await run(()=>{marked();end('我');marked();end('我')})
+    await run(()=>{typeInput('语音和文字','insertReplacementText')})
+    return results
+  })
+  assert.deepEqual(actual,[['a'],['b'],['c','c'],['d'],['拼'],['拼'],[],['拼'],['a','a'],['我','我'],['语音和文字']])
+  const loc=p.locator('#ime')
+  await loc.tap()
+  assert(await p.evaluate(()=>document.activeElement===ime && ime.offsetWidth>=100 &&
+    getComputedStyle(ime).opacity==='1' && !ime.readOnly))
+  await p.keyboard.insertText('直接输入')
+  assert.deepEqual(await input(),['直接输入'])
+}
+
+async function mobileFeedbackChecks(p, tap, input, preview) {
+  await p.evaluate(()=>{live.keyboardV1=true})
+  const ack=async(id,ok)=>p.evaluate(([inputID,ok])=>controlMsg(live,JSON.stringify({t:'input',inputID,ok})),[id,ok])
+  const take=()=>p.evaluate(()=>packets.splice(0))
+  await p.evaluate(()=>typeInput('确认'))
+  let sent=await take()
+  assert.deepEqual(sent,[{t:'text',text:'确认',inputID:1}])
+  await ack(99,true)
+  assert(await p.evaluate(()=>live.keyReceipts.size===1))
+  await ack(1,true)
+  assert(await p.evaluate(()=>live.keyReceipts.size===0&&$('#imeStatus').dataset.state==='ok'))
+  await preview('win-confirmed')
+  await tap('keyGroup:edit')
+  await tap('keyShortcut:1')
+  assert.deepEqual(await take(),[{t:'tap',code:'KeyC',mods:1,inputID:2}])
+  await ack(2,true)
+  await tap('keyGroup:main')
+  await tap('key:ShiftLeft')
+  await tap('key:ControlLeft')
+  await tap('keyGroup:nav')
+  await tap('key:ArrowRight')
+  assert.deepEqual(await take(),[{t:'tap',code:'ArrowRight',mods:3,inputID:3}])
+  await ack(3,false)
+  assert(await p.evaluate(()=>!mods.size && $('#imeStatus').dataset.state==='error'))
+  await tap('keyGroup:main')
+  await p.evaluate(()=>{live.control.readyState='connecting'; typeInput('禁止重放'); live.control.readyState='open'})
+  assert.deepEqual(await input(),[])
+  await p.locator('#imeWhole').tap()
+  assert.deepEqual(await input(),['release'])
+  assert(await p.evaluate(()=>keyBar.hidden && document.activeElement===$('#message') && modal==='compose'))
+  await p.locator('#message').fill('编辑好再输入，别回车')
+  assert.deepEqual(await input(),[])
+  await tap('sendText')
+  sent=await take()
+  assert.deepEqual(sent,[{t:'text',text:'编辑好再输入，别回车',inputID:4}])
+  await p.evaluate(()=>sendComposedText())
+  assert.deepEqual(await input(),[])
+  await ack(4,false)
+  assert(await p.evaluate(()=>$('#message').value==='编辑好再输入，别回车'&&!$('#message').readOnly&&!$('#messageResult').hidden))
+  await tap('sendText')
+  await ack(5,true)
+  assert(await p.evaluate(()=>!$('#message') && $('#backdrop').hidden))
+  assert.deepEqual(await input(),['编辑好再输入，别回车'])
+  await tap('keyboard')
+  await p.evaluate(()=>{live.keyboardV1=false})
+}
+
 async function run(engine){
   const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
   const b=await engine.launch({headless:true,...(engine===chromium&&fs.existsSync(edge)?{executablePath:edge}:{})})
@@ -225,6 +310,8 @@ async function run(engine){
       await p.keyboard.press('Enter')
       await p.keyboard.press('Backspace')
       assert.deepEqual(await input(),['中文输入法','+Enter','-Enter','+Backspace','-Backspace'])
+      await mobileCommitChecks(p,input)
+      if(id==='win')await mobileFeedbackChecks(p,tap,input,preview)
       const content='a'.repeat(999)+'🧭'+'结束'
       await p.evaluate(text=>typeInput(text,'insertFromPaste'),content)
       const pieces=await input()

@@ -77,6 +77,7 @@ type Request struct {
 	PanelCursor           bool
 	Timing, StableDetail  bool
 	InputVersion          int
+	Keyboard              int `json:",omitempty"`
 	Adaptive              bool
 	Confirmed             bool
 }
@@ -87,6 +88,7 @@ type Reply struct {
 	LocalCursor                 bool    `json:",omitempty"`
 	PanelCursor                 bool    `json:",omitempty"`
 	InputVersion                int     `json:",omitempty"`
+	Keyboard                    int     `json:",omitempty"`
 	ReconnectEpoch              string  `json:",omitempty"`
 	Ended                       bool    `json:",omitempty"`
 }

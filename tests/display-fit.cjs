@@ -77,7 +77,10 @@ async function test(engine) {
     assert((await preview.innerText()).includes('1320 × 2868'))
     await select.selectOption('lightPhoneV')
     assert((await preview.innerText()).includes('880 × 1912'))
-    await page.evaluate(()=>{device('win').AutoFit=false;panels('win',true)})
+    // The app refreshes its device list periodically. Keep the simulated
+    // host's reply consistent during the entire legacy-host scenario.
+    hosts.find(d=>d.ID==='win').AutoFit=false
+    await page.evaluate(async()=>{await refresh(true);panels('win',true)})
     assert.equal(await select.count(),0)
     await page.locator('#sheet [data-do="extendNow:win:view"]').click()
     await page.waitForFunction(()=>modal==='screens')

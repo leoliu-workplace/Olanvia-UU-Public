@@ -44,6 +44,98 @@ function typingActive() {
   return !!keyboardState && keyboardState.owner === live && live?.ready && !live.view &&
     !keyBar.hidden && $('#backdrop').hidden && !document.hidden
 }
+
+function inputHint(state, text = '') {
+  const k = keyboardState
+  if (!k || k.owner !== live || k.pc) return
+  const status = $('#imeStatus')
+  const hint = $('#imeHint')
+  const label = text || (state === 'ok' ? 'Windows 已接收' : state === 'wait' ? '等待电脑确认'
+    : '先点电脑输入框，再在这里打字')
+  status.dataset.state = state
+  status.setAttribute('aria-label', label)
+  hint.textContent = $('#viewer').classList.contains('narrow-height')
+    ? ({idle:'直接输入',wait:'发送中',ok:'已接收',error:'未确认'})[state] : label
+  clearTimeout(k.hintTimer)
+  if (state === 'ok' || state === 'error') k.hintTimer = setTimeout(() => {
+    if (keyboardState === k) inputHint('idle')
+  }, state === 'error' ? 4500 : 1400)
+}
+function inputFailure(message) {
+  inputHint('error', message)
+  toast(message)
+}
+// Receipts carry only a per-session sequence number and a boolean. There is
+// no retry queue: replaying a keystroke could repeat a destructive shortcut.
+function sendTyping(packet, done) {
+  const s = live
+  if (!s?.ready || s.view || document.hidden) return
+  const link = channel(s)
+  const fail = message => done ? done(false, message) : inputFailure(message)
+  if (!link || link.bufferedAmount > 65536 || (s.keyReceipts?.size || 0) >= 64)
+    return fail('控制通道繁忙，未发送，请稍后再试')
+  if (!s.keyboardV1) {
+    if (!transmit(s, link, JSON.stringify(packet))) return fail('未发送，请检查连接')
+    done?.(true)
+    return
+  }
+  const id = s.keySerial = ((s.keySerial || 0) + 1) >>> 0 || 1
+  const pending = s.keyReceipts ??= new Map()
+  const owner = keyboardState
+  function finish(ok, error) {
+    const item = pending.get(id)
+    if (!item) return
+    clearTimeout(item.timer)
+    pending.delete(id)
+    if (s !== live) return
+    if (!ok) return fail(error || 'Windows 未完整接收，请检查输入焦点和应用权限')
+    if (done) done(true)
+    else if (id === s.keySerial && keyboardState === owner) inputHint('ok')
+  }
+  // Long drafts can spend several seconds in Windows input methods. Do
+  // not encourage a second submit while the first is still being processed.
+  const timeout = 4500 + Math.min(20000, (packet.text?.length || 0) * 20)
+  const timer = setTimeout(() => finish(false, '未收到 Windows 确认，请先核对电脑上的文字'), timeout)
+  pending.set(id, {timer,finish})
+  if (!done && owner && (pending.size === 1 || !owner.waitTimer)) {
+    clearTimeout(owner.waitTimer)
+    owner.waitTimer = setTimeout(() => {
+      owner.waitTimer = null
+      if (keyboardState === owner && pending.size) inputHint('wait')
+    }, 240)
+  }
+  if (!transmit(s, link, JSON.stringify({...packet,inputID:id}))) finish(false, '未发送，请检查连接')
+}
+
+function sendComposedText() {
+  const field = $('#message'), button = $('#sheet [data-do="sendText"]')
+  if (!live?.ready || live.view || document.hidden || modal !== 'compose' || !field || !button || button.disabled) return
+  const result = $('#messageResult')
+  if (!field.value) {
+    result.hidden = false
+    result.textContent = '请先输入文字'
+    field.focus()
+    return
+  }
+  // The draft stays only in its original field while a receipt is pending.
+  // Do not hide a newer dialog if an earlier receipt arrives late.
+  button.disabled = true
+  button.textContent = '正在写入…'
+  field.readOnly = true
+  result.hidden = true
+  sendTyping({t:'text', text:field.value}, (ok, reason) => {
+    if ($('#message') !== field || modal !== 'compose') return
+    if (ok) {
+      hideDialog()
+      if (live?.keyboardV1) toast('Windows 已接收文字')
+      return
+    }
+    button.disabled = field.readOnly = false
+    button.textContent = '写入电脑'
+    result.textContent = reason
+    result.hidden = false
+  })
+}
 function keyboardLayout(mac) {
   const primary = mac ? 'MetaLeft' : 'ControlLeft'
   const shortcuts = [
@@ -125,6 +217,7 @@ function switchKeyboardMode() {
   mods.clear()
   k.pc = !k.pc
   k.symbols = k.composing = false
+  k.echo = k.accepted = null
   k.coverWidth = 0
   k.group = 'main'
   clearTimeout(k.closeTimer)
@@ -138,6 +231,7 @@ function switchKeyboardMode() {
     ime.value = ''
   } else {
     ime.readOnly = false
+    inputHint('idle')
     armIME()
     ime.focus({preventScroll:true})
   }
@@ -158,6 +252,11 @@ function layoutKeyboard(h) {
   const covered = innerHeight - h > 105
   viewer.classList.toggle('soft-keys', covered)
   viewer.classList.toggle('compact-keys', (h < (k.pc ? 555 : 338) && w >= 570) || h < 192)
+  const narrow = !k.pc && h < 230 && w >= 700
+  if (viewer.classList.contains('narrow-height') !== narrow) {
+    viewer.classList.toggle('narrow-height', narrow)
+    inputHint($('#imeStatus').dataset.state || 'idle')
+  }
   keyOverflow()
   if (k.pc) return
   // Safari may retract its keyboard without blurring the input. Wait out
@@ -178,14 +277,16 @@ function layoutKeyboard(h) {
   }
 }
 function armIME() {
-  ime.value = caretAnchor
-  ime.setSelectionRange(1, 1)
+  if (ime.value !== caretAnchor) ime.value = caretAnchor
+  if (ime.selectionStart !== 1 || ime.selectionEnd !== 1) ime.setSelectionRange(1, 1)
+  $('#imeHint').hidden = false
 }
 function openKeyboard() {
   if (!live?.ready || live.view || document.hidden || !$('#backdrop').hidden || keyboardState) return
   if (live.cross?.mode || live.cross?.pending) leaveCross(live)
   if (mouseHeld || touches.size || live.remoteKeys?.size || mods.size) release()
   keyboardState = { owner:live, group:'main', layout:keyboardLayout(live.d.ID === 'mac') }
+  inputHint('idle')
   setModeLabel(false)
   keyBar.hidden = false
   $('#viewer').classList.add('typing')
@@ -204,6 +305,10 @@ function closeKeyboard(releaseInput = true) {
   clearTimeout(k.commitTimer)
   clearTimeout(k.closeTimer)
   clearTimeout(k.blurTimer)
+  clearTimeout(k.hintTimer)
+  clearTimeout(k.echoTimer)
+  clearTimeout(k.waitTimer)
+  k.echo = k.pending = null
   stopKeyRepeat()
   keyboardState = null
   mods.clear()
@@ -211,7 +316,7 @@ function closeKeyboard(releaseInput = true) {
   ime.blur()
   ime.readOnly = true
   ime.value = ''
-  $('#viewer').classList.remove('typing','soft-keys','compact-keys','pc-keys')
+  $('#viewer').classList.remove('typing','soft-keys','compact-keys','pc-keys','narrow-height')
   $('#pcKeys').replaceChildren()
   $('#pcKeys').hidden = true
   if (releaseInput && live === k.owner && !live.view) release()
@@ -231,6 +336,16 @@ function clearModifiers() {
 }
 function tapKey(code, modifiers = [...mods]) {
   if (!typingActive()) return
+  if (live.keyboardV1) {
+    const bits = {ControlLeft:1,ShiftLeft:2,AltLeft:4,MetaLeft:8}
+    sendTyping({t:'tap',code,mods:modifiers.reduce((mask, m) => mask | bits[m], 0)})
+    clearModifiers()
+    return
+  }
+  if (!channel(live)) {
+    clearModifiers()
+    return inputFailure('控制通道暂未就绪，请稍后再试')
+  }
   // Arm modifiers on this device only. A lost focus or a long pause between
   // buttons must never leave Ctrl/Command pressed on the host.
   for (const mod of modifiers) key(mod, true)
@@ -294,7 +409,7 @@ function stopKeyRepeat() {
   }
   k.press = null
 }
-keyBar.addEventListener('mousedown', e => e.preventDefault())
+keyBar.addEventListener('mousedown', e => { if (e.target !== ime) e.preventDefault() })
 stage.addEventListener('pointerdown', e => {
   if (typingActive()) e.preventDefault()
 }, true)
@@ -344,6 +459,9 @@ ime.addEventListener('blur', () => {
 function plainText() {
   return ime.value.startsWith(caretAnchor) ? ime.value.slice(1) : ime.value
 }
+ime.addEventListener('click', () => {
+  if (typingActive() && !keyboardState.composing && !plainText()) armIME()
+})
 function commitText(text) {
   if (!typingActive()) return
   armIME()
@@ -358,12 +476,17 @@ function commitText(text) {
   let part = ''
   for (const ch of text) {
     if (part.length + ch.length > 1000) {
-      send({ t:'text', text:part })
+      sendTyping({ t:'text', text:part })
       part = ''
     }
     part += ch
   }
-  if (part) send({ t:'text', text:part })
+  if (part) sendTyping({ t:'text', text:part })
+}
+function expectEcho(k, text, origin) {
+  clearTimeout(k.echoTimer)
+  k.echo = text ? {text, origin} : null
+  if (k.echo) k.echoTimer = setTimeout(() => { k.echo = null }, 140)
 }
 function flushComposition(k) {
   if (k.pending == null || keyboardState !== k) return
@@ -371,20 +494,28 @@ function flushComposition(k) {
   const text = k.pending
   k.pending = null
   commitText(text)
+  expectEcho(k, text, 'composition')
 }
 ime.addEventListener('compositionstart', () => {
   if (!typingActive() || keyboardState.pc) return
   const k = keyboardState
   flushComposition(k)
+  k.echo = k.accepted = null
   k.composing = true
+  $('#imeHint').hidden = true
 })
 ime.addEventListener('compositionend', e => {
   if (!typingActive() || keyboardState.pc) return
   const k = keyboardState
   k.composing = false
-  // The final input may precede compositionend, follow it, or be omitted.
-  // Accept a final input once; otherwise use the IME's committed string.
-  k.pending = e.data ?? plainText()
+  // WebKit can report an empty end after a separate, successful candidate
+  // input. Never use the earlier unconfirmed phonetic spelling on cancellation.
+  if (k.accepted != null) {
+    k.accepted = null
+    armIME()
+    return
+  }
+  k.pending = e.data || ''
   clearTimeout(k.commitTimer)
   k.commitTimer = setTimeout(() => flushComposition(k), 0)
 })
@@ -401,25 +532,69 @@ function imeEditType(type) {
   if (type === 'deleteContentForward') return 'Delete'
 }
 ime.addEventListener('beforeinput', e => {
-  if (!typingActive() || keyboardState.pc || e.isComposing || keyboardState.composing || !e.cancelable) return
+  if (!typingActive() || keyboardState.pc || e.isComposing || keyboardState.composing || !e.cancelable ||
+      e.defaultPrevented) return
+  const k = keyboardState
   const code = imeEditType(e.inputType)
-  if (!code) return
-  e.preventDefault()
-  editKey(code, 'beforeinput')
+  if (code) {
+    e.preventDefault()
+    editKey(code, 'beforeinput')
+  } else if (e.inputType === 'insertText' && e.data) {
+    // Consume committed text in the same gesture. This also covers iOS
+    // keyboards that send beforeinput without changing the DOM value.
+    e.preventDefault()
+    const lastCandidate = k.pending
+    flushComposition(k)
+    if (lastCandidate !== e.data) commitText(e.data)
+    expectEcho(k, e.data, 'before')
+  }
 })
 ime.addEventListener('input', e => {
-  if (!typingActive() || keyboardState.pc || e.isComposing || keyboardState.composing) return
-  const k = keyboardState, text = plainText()
+  if (!typingActive() || keyboardState.pc) return
+  const k = keyboardState, kind = e.inputType || ''
+  // Engines which don't expose insertFromComposition may leave inputType
+  // empty. Only treat it as a candidate inside the current composition.
+  const candidate = kind === 'insertFromComposition' ||
+    (!kind && !e.isComposing && !!e.data && (k.composing || k.pending != null || k.echo?.origin === 'composition'))
+  const text = (candidate || kind === 'insertText' ? e.data : '') || plainText() || e.data || ''
+  if (!candidate && (e.isComposing || (k.composing && kind !== 'insertText'))) {
+    $('#imeHint').hidden = !!plainText()
+    return
+  }
+  if (k.composing) {
+    if (!text) return
+    k.composing = false
+    k.accepted = true
+    commitText(text)
+    expectEcho(k, text, 'composition')
+    return
+  }
   const code = imeEditType(e.inputType)
   if (k.pending != null) {
-    const isCommit = /Composition/.test(e.inputType) || (!code && (e.data === k.pending || text === k.pending))
+    const isCommit = candidate || (!code && text && text === k.pending)
+    if (isCommit && text) k.pending = text
     flushComposition(k)
     if (isCommit) return
+  }
+  // Coalesce only the paired notification, never two independent keystrokes.
+  const echo = k.echo
+  k.echo = null
+  if (echo && echo.text === text &&
+      (candidate || kind === 'insertCompositionText' || (kind === 'insertText' && echo.origin === 'before'))) {
+    armIME()
+    return
+  }
+  if (kind === 'deleteByComposition' || kind === 'deleteCompositionText') {
+    armIME()
+    return
   }
   if (code) {
     armIME()
     editKey(code, 'input')
-  } else commitText(text)
+  } else {
+    commitText(text)
+    if (candidate) expectEcho(k, text, 'composition')
+  }
 })
 ime.addEventListener('keydown', e => {
   if (!typingActive() || keyboardState.pc || e.isComposing || keyboardState.composing || e.keyCode === 229) return

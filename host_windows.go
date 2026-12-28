@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -114,9 +115,14 @@ func mouse(flags uint32, data int32) {
 	m := mouseInput{Data: data, Flags: flags}
 	sendInput.Call(1, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m))
 }
-func controller(d Panel, side *Panel) func(Event) {
+func controller(ctx context.Context, d Panel, side *Panel) func(Event) {
 	move := func(x, y int) { cursor.Call(uintptr(x), uintptr(y)) }
 	write := func(batch []keyboardInput) int {
+		// A long text must stop between bursts if the session was ended.
+		// Still allow repair of a partially submitted key pair.
+		if ctx.Err() != nil && batch[0].Flags&2 == 0 {
+			return 0
+		}
 		n, _, _ := sendInput.Call(uintptr(len(batch)), uintptr(unsafe.Pointer(&batch[0])), unsafe.Sizeof(batch[0]))
 		return int(n)
 	}
@@ -125,7 +131,7 @@ func controller(d Panel, side *Panel) func(Event) {
 
 // Keep a Unicode scalar and all of its key-up events in one submission.
 // Bound each burst, stop on partial insertion, and never replay text.
-func sendUnicodeText(text string, write func([]keyboardInput) int) {
+func sendUnicodeText(text string, write func([]keyboardInput) int) bool {
 	var buf [64]keyboardInput
 	n := 0
 	flush := func() bool {
@@ -149,19 +155,61 @@ func sendUnicodeText(text string, write func([]keyboardInput) int) {
 	for _, ch := range text {
 		if ch > 0xffff {
 			if n+4 > len(buf) && !flush() {
-				return
+				return false
 			}
 			a, b := utf16.EncodeRune(ch)
 			appendUnit(uint16(a))
 			appendUnit(uint16(b))
 		} else {
 			if n+2 > len(buf) && !flush() {
-				return
+				return false
 			}
 			appendUnit(uint16(ch))
 		}
 	}
-	flush()
+	return text != "" && flush()
+}
+
+func keyFlags(k uint16) uint32 {
+	if k >= 33 && k <= 46 || k == 163 || k == 165 || k == 91 || k == 92 {
+		return 1
+	}
+	return 0
+}
+
+// A toolbar tap and all of its modifiers travel in a single ordered message
+// and a single Windows submission. Do not release a separately held key.
+func windowsTap(e Event, held map[uint16]uint32, write func([]keyboardInput) int) bool {
+	k := vk[e.Code]
+	if k == 0 || e.Modifiers > 15 || k == 91 || k == 92 || k >= 160 && k <= 165 {
+		return false
+	}
+	if _, ok := held[k]; ok {
+		return false
+	}
+	var buf [10]keyboardInput
+	n := 0
+	press := func(v uint16) {
+		buf[n] = keyboardInput{Type: 1, VK: v, Flags: keyFlags(v)}
+		n++
+	}
+	for i, mod := range [...]uint16{162, 160, 164, 91} {
+		if _, down := held[mod]; !down && e.Modifiers&(1<<i) != 0 {
+			press(mod)
+		}
+	}
+	press(k)
+	for i := 0; i < n; i++ {
+		buf[n+i] = buf[n-i-1]
+		buf[n+i].Flags |= 2
+	}
+	accepted := write(buf[:2*n])
+	if accepted > 0 && accepted < 2*n {
+		// A partial insertion needs the matching releases, never a replay
+		// of the command or a release for a key that did not go down.
+		write(buf[max(accepted, 2*n-accepted) : 2*n])
+	}
+	return accepted == 2*n
 }
 
 func windowsController(d Panel, move func(int, int), mouse func(uint32, int32), key func(uint16, uint16, uint32), write func([]keyboardInput) int, side ...*Panel) func(Event) {
@@ -199,16 +247,15 @@ func windowsController(d Panel, move func(int, int), mouse func(uint32, int32), 
 				mouse(0x1000, int32(e.DX))
 			}
 		case "text":
-			sendUnicodeText(e.Text, write)
+			e.confirm(sendUnicodeText(e.Text, write))
+		case "tap":
+			e.confirm(windowsTap(e, keys, write))
 		case "key":
 			k := vk[e.Code]
 			if k == 0 {
 				return
 			}
-			var flags uint32
-			if k >= 33 && k <= 46 || k == 163 || k == 165 || k == 91 || k == 92 {
-				flags = 1
-			}
+			flags := keyFlags(k)
 			if !e.Down {
 				if _, held := keys[k]; !held {
 					return

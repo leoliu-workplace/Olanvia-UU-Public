@@ -82,7 +82,7 @@ function checkMotionClock() {
   assert.equal(wire.length, 1)
   assert.equal(jobs.size, 0)
 
-  for (const [rtt,delay] of [[7,16],[24,16],[45,36],[320,36]]) {
+  for (const [rtt,delay] of [[7,8],[24,8],[45,36],[320,36]]) {
     s=start()
     s.lowDelay=true
     s.rtt=rtt
@@ -93,6 +93,47 @@ function checkMotionClock() {
     assert.equal(wire[0].at,delay)
     assert.equal(jobs.size,0)
   }
+  s=start()
+  s.lowDelay=true
+  s.rtt=42
+  s.rttWindow=[41,38,53,45,42]
+  assert.equal(context.motionDeadline(s),24)
+  s.rttWindow[2]=135
+  assert.equal(context.motionDeadline(s),36)
+  s.rtt=9
+  s.pointer.readyState='connecting'
+  for(let i=0;i<105;i++){move();advance(1)}
+  advance(50)
+  assert.equal(wire[0].at,0)
+  assert.equal(wire.at(-1).seq,105)
+  assert(wire.every((e,i)=>e.channel==='control'&&(!i||e.at-wire[i-1].at>=16)))
+  assert.equal(jobs.size,0)
+  s=start()
+  s.lowDelay=true
+  s.rtt=12
+  s.pointer.bufferedAmount=200
+  move()
+  advance(5)
+  s.pointer.bufferedAmount=0
+  advance(8)
+  assert.equal(wire.length,1)
+  assert.equal(wire[0].channel,'pointer')
+  advance(20)
+  assert.equal(wire.length,2)
+  assert.equal(wire[1].at,16)
+  s=start()
+  s.lowDelay=true
+  s.rtt=16
+  s.control.bufferedAmount=300
+  s.pointer.bufferedAmount=200
+  move()
+  advance(37)
+  assert.equal(wire.length,0)
+  s.control.bufferedAmount=0
+  context.resumeCorrection(s)
+  advance(100)
+  assert.equal(wire.length,1)
+  assert.equal(wire[0].at,37)
   // A continuous drag receives the latest position, not the entire backlog.
   s = start()
   send({ t: 'button', down: true, b: 0, x: 0.2, y: 0.3 })
