@@ -129,10 +129,14 @@ func controller(ctx context.Context, d Panel, side *Panel) func(Event) {
 	return windowsController(d, move, mouse, key, write, side)
 }
 
+// One controller has exactly one ordered input worker. Reuse its scratch
+// for taps and Unicode, clearing each batch immediately after submission.
+// No other controller or user session can observe this storage.
+type windowsInputBatch [64]keyboardInput
+
 // Keep a Unicode scalar and all of its key-up events in one submission.
 // Bound each burst, stop on partial insertion, and never replay text.
-func sendUnicodeText(text string, write func([]keyboardInput) int) bool {
-	var buf [64]keyboardInput
+func (buf *windowsInputBatch) sendUnicodeText(text string, write func([]keyboardInput) int) bool {
 	n := 0
 	flush := func() bool {
 		if n == 0 {
@@ -179,7 +183,7 @@ func keyFlags(k uint16) uint32 {
 
 // A toolbar tap and all of its modifiers travel in a single ordered message
 // and a single Windows submission. Do not release a separately held key.
-func windowsTap(e Event, held map[uint16]uint32, write func([]keyboardInput) int) bool {
+func (buf *windowsInputBatch) windowsTap(e Event, held map[uint16]uint32, write func([]keyboardInput) int) bool {
 	k := vk[e.Code]
 	if k == 0 || e.Modifiers > 15 || k == 91 || k == 92 || k >= 160 && k <= 165 {
 		return false
@@ -187,7 +191,6 @@ func windowsTap(e Event, held map[uint16]uint32, write func([]keyboardInput) int
 	if _, ok := held[k]; ok {
 		return false
 	}
-	var buf [10]keyboardInput
 	n := 0
 	press := func(v uint16) {
 		buf[n] = keyboardInput{Type: 1, VK: v, Flags: keyFlags(v)}
@@ -209,10 +212,12 @@ func windowsTap(e Event, held map[uint16]uint32, write func([]keyboardInput) int
 		// of the command or a release for a key that did not go down.
 		write(buf[max(accepted, 2*n-accepted) : 2*n])
 	}
+	clear(buf[:2*n])
 	return accepted == 2*n
 }
 
 func windowsController(d Panel, move func(int, int), mouse func(uint32, int32), key func(uint16, uint16, uint32), write func([]keyboardInput) int, side ...*Panel) func(Event) {
+	var batch windowsInputBatch
 	keys := map[uint16]uint32{}
 	buttons := map[int]bool{}
 	down := []uint32{2, 32, 8}
@@ -247,9 +252,9 @@ func windowsController(d Panel, move func(int, int), mouse func(uint32, int32), 
 				mouse(0x1000, int32(e.DX))
 			}
 		case "text":
-			e.confirm(sendUnicodeText(e.Text, write))
+			e.confirm(batch.sendUnicodeText(e.Text, write))
 		case "tap":
-			e.confirm(windowsTap(e, keys, write))
+			e.confirm(batch.windowsTap(e, keys, write))
 		case "key":
 			k := vk[e.Code]
 			if k == 0 {

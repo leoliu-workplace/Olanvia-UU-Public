@@ -71,7 +71,7 @@ if (!Number.isInteger(prefs.rate) || prefs.rate < 2 || prefs.rate > 100) prefs.r
 const device = (id) => data?.Devices.find((d) => d.ID === id)
 const local = (d) => data.Local && d.ID === data.Self
 const caption = (d) =>
-  !d.Online
+  d.Pending ? '检测中' : !d.Online
     ? '离线'
     : d.Paused
       ? '已暂停'
@@ -83,7 +83,7 @@ const caption = (d) =>
             ? '仅观看'
             : '在线'
 const info = (d) =>
-  d.Online ? `${d.width} × ${d.height}${d.hz ? ' · ' + d.hz + ' Hz' : ''}` : '主机暂时不可达'
+  d.Pending ? '正在检查连接' : d.Online ? `${d.width} × ${d.height}${d.hz ? ' · ' + d.hz + ' Hz' : ''}` : '主机暂时不可达'
 const value = (k, v) => `<div class="kv"><span>${k}</span><strong>${v}</strong></div>`
 function toast(t) {
   clearTimeout(noticeTimer)
@@ -91,14 +91,49 @@ function toast(t) {
   $('#toast').hidden = false
   noticeTimer = setTimeout(() => ($('#toast').hidden = true), 3200)
 }
-async function api(Action, fields = {}, signal = null) {
+// Render the first usable host while the slower peer is still pending.
+// A partial response can never stand in for a complete device list.
+async function readDeviceList(response, preview) {
+  const decoder = new TextDecoder()
+  const reader = response.body.getReader()
+  let buffer = '', final, shown = false
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+      if (buffer.length > (1 << 20)) throw Error('设备状态异常')
+      const lines = buffer.split('\n')
+      buffer = lines.pop()
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const item = JSON.parse(line)
+        if (final || !Array.isArray(item.Devices)) throw Error('设备状态异常')
+        if (item.Devices.some(d => d.Pending)) {
+          if (shown) throw Error('设备状态异常')
+          shown = true
+          preview(item)
+        } else final = item
+      }
+      if (done) break
+    }
+    if (buffer.trim() || !final) throw Error('设备状态未完整返回')
+    return final
+  } finally {
+    reader.releaseLock()
+  }
+}
+async function api(Action, fields = {}, signal = null, preview = null) {
+  const stream = Action === 'list' && !!preview && typeof ReadableStream === 'function' &&
+    typeof TextDecoder === 'function' && typeof Response !== 'undefined' && 'body' in Response.prototype
   const r = await fetch('/api', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(stream ? { Accept:'application/x-ndjson, application/json' } : {}) },
     body: JSON.stringify({ Action, ...fields }),
     keepalive: Action === 'stop',
     signal: signal || AbortSignal.timeout(9500),
   })
+  if (stream && r.ok && r.headers?.get('Content-Type')?.startsWith('application/x-ndjson') && r.body?.getReader)
+    return readDeviceList(r, preview)
   const a = await r.json().catch(() => ({ Error: '无法连接，检查 Tailscale 和电脑上的应用' }))
   if (r.status === 401) {
     deviceEpoch++
@@ -163,7 +198,11 @@ function card(d) {
         : !d.screen
           ? '授权指引'
           : '查看状态'
-  const boot = data.KeyWake !== false && !mine && !d.Online && d.ID === 'mac'
+  if (d.Pending) {
+    link = 'refresh'
+    label = '重新检查'
+  }
+  const boot = !d.Pending && data.KeyWake !== false && !mine && !d.Online && d.ID === 'mac'
   if (boot) {
     link = 'boot'
     label = '开机解锁'
@@ -236,13 +275,16 @@ function records() {
 }
 function settings() {
   const mine = device(data.Self)
+  const access = mine?.Pending
+    ? shortcut('details:' + mine.ID, 'power', '允许远程访问本机', '正在检查连接')
+    : shortcut(mine?.Paused ? 'resume' : 'pause', 'power', '允许远程访问本机', mine?.Paused ? '已暂停，点击恢复' : '已开启，点击暂停')
   return `<div class="heading"><h1>偏好设置</h1></div><div class="box">
  ${shortcut('quality', 'monitor-play', '画质与帧率', profile().label)}
  ${shortcut('touch', 'mouse', '操控方式', prefs.mode === 'touch' ? '触屏模式' : '触控板模式')}
  ${data.KeyWake === false ? '' : shortcut('boot', 'lock-keyhole', 'Mac 开机解锁', 'KeyWake · 首次登录与备用方式')}
  ${shortcut('install', 'smartphone', '添加到主屏幕', 'iPhone 与 iPad')}${shortcut('network', 'network', '连接与安全', 'Tailscale · ' + (prefs.transport === 'auto' ? '自动选择' : prefs.transport === 'rtc' ? 'WebRTC' : '兼容模式'))}
- ${data.Local ? shortcut('pairing', 'qr-code', '手机配对', '用 iPhone 扫描二维码') + shortcut(mine.Paused ? 'resume' : 'pause', 'power', '允许远程访问本机', mine.Paused ? '已暂停，点击恢复' : '已开启，点击暂停') + shortcut('revoke', 'unlink', '撤销手机配对', '使通过本入口配对的设备重新验证') : shortcut('logout', 'log-out', '取消此设备配对', '下次连接需要重新验证')}
- </div><div class="foot">Olanvia UU · 0.4.5</div>`
+ ${data.Local ? shortcut('pairing', 'qr-code', '手机配对', '用 iPhone 扫描二维码') + access + shortcut('revoke', 'unlink', '撤销手机配对', '使通过本入口配对的设备重新验证') : shortcut('logout', 'log-out', '取消此设备配对', '下次连接需要重新验证')}
+ </div><div class="foot">Olanvia UU · 0.4.6</div>`
 }
 function render() {
   if (locked) {
@@ -272,7 +314,12 @@ async function refresh(force = false) {
   const el = $('[data-do=refresh]')
   el?.classList.add('rotating')
   try {
-    const next = await api('list')
+    const next = await api('list', {}, null, data ? null : partial => {
+      if (epoch !== deviceEpoch || locked || live || data) return
+      data = partial
+      render()
+      if (typeof prepareRTC === 'function') prepareRTC()
+    })
     if (epoch !== deviceEpoch || locked || live) return
     const changed =
       !data || next.Devices.length !== data.Devices.length || next.KeyWake !== data.KeyWake ||
@@ -281,7 +328,9 @@ async function refresh(force = false) {
           { Ping: prev, ...b } = device(d.ID) || {}
         return JSON.stringify(a) !== JSON.stringify(b)
       })
+    const hadPending = data?.Devices.some(d => d.Pending)
     data = next
+    if (hadPending && modal === 'network') network()
     if (modal === 'boot' && device('mac')?.Online) wakeUI.online()
     locked = false
     if (!next.Local) {
@@ -297,11 +346,16 @@ async function refresh(force = false) {
   } catch (e) {
     if (!locked && epoch === deviceEpoch && !live) {
       $('.network').classList.add('lost')
+      if (data?.Devices.some(d => d.Pending)) {
+        // A truncated preview must not leave an actionable stale picker.
+        hideDialog()
+        data = null
+      }
       if (!data)
         $('#page').innerHTML =
           `<div class="empty"><h3>无法连接主机</h3><p>检查 Tailscale 与 Olanvia 是否正在运行。</p>${action('refresh', '重试', 'btn') + fallbackEntry()}<p>${read('keyWakeAvailable', false) ? action('boot',icon('lock-keyhole',16)+'Mac 开机解锁','btn light') : ''}</p></div>`
       else {
-        data.Devices.forEach((d) => (d.Online = false))
+        data.Devices.forEach((d) => { d.Pending = d.Online = false })
         render()
         if (typeof refreshPanelSheet === 'function') refreshPanelSheet()
         if (force) toast(e.message)
@@ -408,7 +462,7 @@ function network() {
   dialog(
     '连接与安全',
     `<div class="netbox"><span class="ts"></span><b>Tailscale</b><span>私有网络</span></div>
- ${data.Devices.map((d) => value(esc(d.Name), !d.Online ? '离线' : d.ID === data.Self ? '网页入口' : d.Ping + ' ms · 服务响应')).join('')}
+ ${data.Devices.map((d) => value(esc(d.Name), d.Pending ? '检测中' : !d.Online ? '离线' : d.ID === data.Self ? '网页入口' : d.Ping + ' ms · 服务响应')).join('')}
  <h4>传输方式</h4>${choices('transport', [
    ['auto', '自动'],
    ['rtc', 'WebRTC'],
@@ -420,6 +474,7 @@ function network() {
   )
 }
 function details(id) {
+  if (device(id)?.Pending) return toast('正在检查连接，请稍候')
   let d = device(id),
     mine = local(d)
   let help = !d.Online
@@ -464,6 +519,7 @@ async function click(task) {
       showSessionReport(id)
       break
     case 'boot':
+      if (device('mac')?.Pending) return toast('正在检查连接，请稍候')
       await wakeUI.open()
       break
     case 'wakeSend':

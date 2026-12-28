@@ -129,8 +129,10 @@ func emit(_ sb: CMSampleBuffer) {
     let base = rateFeedback ? 12 : timedFrames ? 8 : 4
     let headerSize = base + (frameTimes == nil ? 0 : 8)
     let timing = frameTimes?.finish(sb.presentationTimeStamp)
-    var frame = Data(count:headerSize)
-    frame.reserveCapacity(CMBlockBufferGetDataLength(bb)+headerSize+128)
+    let bytes=CMBlockBufferGetDataLength(bb)
+    guard bytes > 4, bytes <= 16 << 20 else {return}
+    var frame=Data(capacity:bytes+headerSize+128)
+    frame.count=headerSize
     let start:[UInt8] = [0,0,0,1]
     let atts = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary:false) as? [[CFString:Any]]
     if atts?.first?[kCMSampleAttachmentKey_NotSync] as? Bool != true {
@@ -141,17 +143,7 @@ func emit(_ sb: CMSampleBuffer) {
             }
         }
     }
-    var length=0; var data:UnsafeMutablePointer<Int8>?
-    guard CMBlockBufferGetDataPointer(bb,atOffset:0,lengthAtOffsetOut:nil,totalLengthOut:&length,dataPointerOut:&data)==noErr, let ptr=data else {return}
-    let raw = UnsafeRawPointer(ptr)
-    var off=0
-    while off+4 <= length {
-        let n = Int(UInt32(bigEndian:raw.loadUnaligned(fromByteOffset:off,as:UInt32.self)))
-        off += 4
-        guard n>0, off+n<=length else {return}
-        frame.append(contentsOf:start)
-        frame.append(raw.advanced(by:off).assumingMemoryBound(to:UInt8.self),count:n); off += n
-    }
+    guard appendAVC(bb,to:&frame) else {return}
     guard frame.count>headerSize else {return}
     let size=UInt32(frame.count-headerSize).bigEndian
     let pts=CMTimeConvertScale(sb.presentationTimeStamp,timescale:90000,method:.roundHalfAwayFromZero)
@@ -170,6 +162,42 @@ func emit(_ sb: CMSampleBuffer) {
         }
     }
     FileHandle.standardOutput.write(frame)
+}
+// CoreMedia's total length can span multiple allocations. Only read a
+// pointer through its contiguous range. Convert the length words in the
+// destination, leaving the VideoToolbox sample unchanged.
+func appendAVC(_ bb:CMBlockBuffer, to frame:inout Data) -> Bool {
+    let n=CMBlockBufferGetDataLength(bb)
+    guard n > 4, n <= 16 << 20 else {return false}
+    let base=frame.count
+    var span=0
+    var data:UnsafeMutablePointer<Int8>?
+    if CMBlockBufferGetDataPointer(bb,atOffset:0,lengthAtOffsetOut:&span,totalLengthOut:nil,dataPointerOut:&data)==noErr,
+       let data=data, span >= n {
+        let raw=UnsafeRawPointer(data)
+        if Int(UInt32(bigEndian:raw.loadUnaligned(as:UInt32.self))) == n-4 {
+            frame.append(contentsOf:[0,0,0,1])
+            frame.append(raw.advanced(by:4).assumingMemoryBound(to:UInt8.self),count:n-4)
+            return true
+        }
+        frame.append(raw.assumingMemoryBound(to:UInt8.self),count:n)
+    } else {
+        frame.count=base+n
+        let copied=frame.withUnsafeMutableBytes { (p:UnsafeMutableRawBufferPointer) in
+            CMBlockBufferCopyDataBytes(bb,atOffset:0,dataLength:n,destination:p.baseAddress!.advanced(by:base))
+        }
+        guard copied == noErr else {return false}
+    }
+    return frame.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) -> Bool in
+        var off=base
+        while off+4 <= raw.count {
+            let length=Int(UInt32(bigEndian:raw.loadUnaligned(fromByteOffset:off,as:UInt32.self)))
+            guard length > 0, length <= raw.count-off-4 else {return false}
+            raw.storeBytes(of:UInt32(1).bigEndian,toByteOffset:off,as:UInt32.self)
+            off += 4+length
+        }
+        return off==raw.count
+    }
 }
 // The callback runs on a VideoToolbox queue. Publish only a rate actually
 // accepted by the active encoder, and never queue another encoded picture.

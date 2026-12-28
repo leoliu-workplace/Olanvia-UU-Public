@@ -71,6 +71,10 @@ func (p *panelTracking) point(now time.Time) panelPoint {
 	return p.actual
 }
 
+// A single repair should still arrive within one 60 Hz refresh on a
+// healthy link. The per-channel byte budget still governs all repeats.
+const cursorRepair = 12 * time.Millisecond
+
 type cursorPublisher struct {
 	last   panelPoint
 	seq    uint32
@@ -84,7 +88,7 @@ func (c *cursorPublisher) publish(now time.Time, v panelPoint, write func([]byte
 	changed := c.last != v
 	if !changed {
 		if c.settle {
-			if now.Sub(c.sent) < 32*time.Millisecond {
+			if now.Sub(c.sent) < cursorRepair {
 				return
 			}
 		} else if v.shape == 0 || now.Sub(c.sent) < 500*time.Millisecond {
@@ -108,13 +112,25 @@ func (s *Session) publishPoint(out *cursorPublisher, control *webrtc.DataChannel
 			return false
 		}
 		dc := s.cursorLink.Load()
-		ordered := dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen
-		if ordered {
-			dc = control
+		elapsed := now.Sub(out.sent)
+		if dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen {
+			inflight := dc.BufferedAmount()
+			if cursorBudget(false, inflight, elapsed) {
+				return dc.Send(b) == nil
+			}
+			// The unordered channel can stay open with a full send buffer.
+			// Rescue only the newest position, never queue a track of old points.
+			if !cursorRescue(inflight, elapsed) {
+				return false
+			}
 		}
-		return dc.ReadyState() == webrtc.DataChannelStateOpen &&
-			cursorBudget(ordered, dc.BufferedAmount(), now.Sub(out.sent)) && dc.Send(b) == nil
+		return control.ReadyState() == webrtc.DataChannelStateOpen &&
+			cursorBudget(true, control.BufferedAmount(), elapsed) && control.Send(b) == nil
 	})
+}
+
+func cursorRescue(bytes uint64, elapsed time.Duration) bool {
+	return bytes >= 480 && elapsed >= 64*time.Millisecond
 }
 
 // Pion counts bytes in flight until the receiver's SACK. Requiring zero

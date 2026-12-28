@@ -48,7 +48,7 @@ func TestWindowsUnicodeTextBatches(t *testing.T) {
 	text := strings.Repeat("中", 31) + "🖥️" + strings.Repeat("abc中文🧩", 130)
 	var got []uint16
 	calls := 0
-	sendUnicodeText(text, func(batch []keyboardInput) int {
+	new(windowsInputBatch).sendUnicodeText(text, func(batch []keyboardInput) int {
 		if len(batch) > 64 || len(batch)%2 != 0 || len(batch) == 0 {
 			t.Fatal("unexpected batch length")
 		}
@@ -69,7 +69,7 @@ func TestWindowsUnicodeTextBatches(t *testing.T) {
 		t.Fatal("text altered or excess calls")
 	}
 	var partial []int
-	sendUnicodeText(strings.Repeat("文", 90), func(batch []keyboardInput) int {
+	new(windowsInputBatch).sendUnicodeText(strings.Repeat("文", 90), func(batch []keyboardInput) int {
 		partial = append(partial, len(batch))
 		if len(partial) == 1 {
 			return 3
@@ -82,7 +82,7 @@ func TestWindowsUnicodeTextBatches(t *testing.T) {
 	if !reflect.DeepEqual(partial, []int{64, 1}) {
 		t.Fatal("partial insertion must not replay text")
 	}
-	sendUnicodeText("", func([]keyboardInput) int { t.Fatal("empty input sent"); return 0 })
+	new(windowsInputBatch).sendUnicodeText("", func([]keyboardInput) int { t.Fatal("empty input sent"); return 0 })
 }
 
 func TestMobileTapAndReceipts(t *testing.T) {
@@ -171,7 +171,7 @@ func TestWindowsTapRepair(t *testing.T) {
 	for n := 0; n <= 10; n++ {
 		var down = map[uint16]bool{}
 		writes := 0
-		ok := windowsTap(Event{Code: "ArrowRight", Modifiers: 15}, nil, func(in []keyboardInput) int {
+		ok := new(windowsInputBatch).windowsTap(Event{Code: "ArrowRight", Modifiers: 15}, nil, func(in []keyboardInput) int {
 			writes++
 			if writes == 1 {
 				in = in[:n]
@@ -196,7 +196,7 @@ func TestWindowsTapRepair(t *testing.T) {
 		}
 	}
 	held := map[uint16]uint32{162: 0}
-	if !windowsTap(Event{Code: "KeyA", Modifiers: 1}, held, func(b []keyboardInput) int {
+	if !new(windowsInputBatch).windowsTap(Event{Code: "KeyA", Modifiers: 1}, held, func(b []keyboardInput) int {
 		if len(b) != 2 || b[0].VK != 65 {
 			t.Fatal("held Ctrl touched")
 		}
@@ -205,7 +205,7 @@ func TestWindowsTapRepair(t *testing.T) {
 		t.Fatal("tap failed")
 	}
 	for _, bad := range []string{"MetaLeft", "ShiftRight", "FakeKey", "ControlLeft"} {
-		if windowsTap(Event{Code: bad}, nil, nil) {
+		if new(windowsInputBatch).windowsTap(Event{Code: bad}, nil, nil) {
 			t.Fatal("unrecognized tap accepted")
 		}
 	}
@@ -279,4 +279,25 @@ func TestWindowsInputDoesNotBlockControl(t *testing.T) {
 	}
 	s.close()
 	check("release")
+}
+
+func TestInputScratchCleared(t *testing.T) {
+	var batch windowsInputBatch
+	empty := windowsInputBatch{}
+	for _, partial := range []bool{false, true} {
+		write := func(v []keyboardInput) int {
+			if partial {
+				return 1
+			}
+			return len(v)
+		}
+		batch.sendUnicodeText("a中🙂", write)
+		if batch != empty {
+			t.Fatal("Unicode retained after submit")
+		}
+		batch.windowsTap(Event{Code: "ArrowRight", Modifiers: 15}, nil, write)
+		if batch != empty {
+			t.Fatal("tap retained after submit")
+		}
+	}
 }

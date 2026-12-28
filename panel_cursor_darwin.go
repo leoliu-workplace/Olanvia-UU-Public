@@ -61,7 +61,7 @@ func (s *Session) followPanelCursor(control *webrtc.DataChannel) {
 		case now.Before(points.until):
 			wait = points.until.Sub(now)
 		case out.settle:
-			wait = max(time.Millisecond, 32*time.Millisecond-now.Sub(out.sent))
+			wait = max(6*time.Millisecond, cursorRepair-now.Sub(out.sent))
 		}
 		tick.Reset(wait)
 	}

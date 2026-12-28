@@ -4,6 +4,8 @@
 
 **[下载最新版和 SHA256SUMS](https://github.com/leoliu-workplace/Olanvia-UU-Public/releases/latest)** · [Windows 版 Tailscale](https://tailscale.com/download/windows) · [Mac 版 Tailscale](https://tailscale.com/download/mac) · [iPhone 与 iPad 版 Tailscale](https://tailscale.com/download/ios)
 
+**0.4.6** 优先显示已经就绪的设备，改进 Windows 在带宽骤降后的画面恢复、Mac 编码数据读取和扩展屏指针同步。更新后请彻底关闭旧网页或主屏幕窗口，重新打开后可在「偏好设置」底部核对版本。
+
 ## 交给 AI 部署
 
 在要被控制的电脑上解压对应的发布包，或克隆本仓库。用能操作本机终端的 AI 打开该目录，发送下面这段话。
@@ -110,11 +112,16 @@ Windows 源码目录执行 `go test -mod=readonly ./...` 和 `.\deploy\windows.p
 npm install --prefix .tools --no-save playwright@1.66.1
 node .tools/node_modules/playwright/cli.js install chromium webkit
 node tests/community.cjs
+node tests/device-first.cjs
 node tests/display-fit.cjs
 node tests/cross-pointer.cjs
 node tests/pointer.cjs
+node tests/pointer-queue.cjs
 node tests/remote-input.cjs
+node tests/stream-health.cjs
 node tests/pwa-offline.cjs
 node tests/network-overlap.cjs
 node tests/timing.cjs
 ```
+
+如果本机的 Chromium 或 Edge 支持 WebCodecs H.264 编解码，可以再运行 `node tests/ws-playout.cjs`。该测试仅使用生成的几何图形，检查正常播放、解码队列积压和恢复后的最新画面。

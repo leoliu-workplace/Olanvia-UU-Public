@@ -101,6 +101,7 @@ async function inspectCursor(p,id) {
       panelMessage(live,b.buffer)
     }
     panel(1,1)
+    const watchdog=live.panelExpiry
     const same=touchCursor.hidden&&!live.panelTip.hidden&&getComputedStyle(live.panelTip).backgroundImage===style.backgroundImage
     values.push(err(live.panelTip,live.remotePoint,live.hot))
     panel(2,9)
@@ -111,8 +112,14 @@ async function inspectCursor(p,id) {
     const busy=live.panelTip.matches('.waiting.arrow')
     panel(5,1)
     const reset=live.panelTip.matches('.arrow:not(.waiting)')&&!live.panelTip.firstChild
-    panel(6,0)
-    const hide=live.panelTip.hidden
+    const previous=live.remotePoint
+    panel(6,1)
+    if(!watchdog || watchdog!==live.panelExpiry || live.remotePoint!==previous)
+      throw Error('duplicate cursor rearmed the watchdog or redrew the same point')
+    panel(5,0)
+    if(live.panelTip.hidden) throw Error('out-of-order cursor update')
+    panel(7,0)
+    const hide=live.panelTip.hidden&&live.panelExpiry===null
     live.view=false;live.panelCursor=false;live.localCursor=true;live.mouse=false
     live.cross={mode:'locked',side:false};paintPointer(live)
     const cross=!touchCursor.hidden&&getComputedStyle(stage).cursor==='none'

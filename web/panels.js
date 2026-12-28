@@ -54,7 +54,7 @@ function updateFitPreview() {
   if ($('#fitPreview').textContent !== text) $('#fitPreview').textContent = text
 }
 function panelState(d) {
-  return JSON.stringify(d && [d.Name, d.Online, d.Paused, d.screen, d.input, d.Controlled,
+  return JSON.stringify(d && [d.Name, d.Online, d.Pending, d.Paused, d.screen, d.input, d.Controlled,
     d.Extendable, d.AutoFit, d.Managed, d.ManagedID, d.Headless, d.Sessions, d.Panels, local(d)])
 }
 // Keep the open picker in sync if another viewer creates or removes a
@@ -79,7 +79,7 @@ function displayList() {
           'screens:' + d.ID,
           d.ID === 'win' ? 'laptop' : 'monitor',
           esc(d.Name),
-          d.Online ? (d.Extendable && !d.Managed && d.Panels?.length === 1 && d.screen && !d.Paused
+          d.Pending ? '检测中' : d.Online ? (d.Extendable && !d.Managed && d.Panels?.length === 1 && d.screen && !d.Paused
             ? '可创建扩展屏' : (d.Panels?.length || 1) + ' 个显示器') + ' · ' + (d.Sessions || 0) + ' 台已连接' : '离线',
         ),
       ).join('') +

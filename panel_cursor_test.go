@@ -60,3 +60,24 @@ func TestCrossPanelNativeCorrection(t *testing.T) {
 		t.Fatal("pointer did not leave side")
 	}
 }
+
+func TestLostLastPanelSample(t *testing.T) {
+	var p cursorPublisher
+	now := time.Now()
+	v := panelPoint{x: 4, y: 8, shape: 1}
+	var sent int
+	write := func(b []byte) bool { sent++; return true }
+	for _, ms := range []int{0, 4, 8, 11, 12, 16, 24, 60, 80} {
+		p.publish(now.Add(time.Duration(ms)*time.Millisecond), v, write)
+		want := 1
+		if ms >= 12 {
+			want = 2
+		}
+		if sent != want {
+			t.Fatalf("at %d ms got %d packets", ms, sent)
+		}
+	}
+	if cursorRescue(480, 63*time.Millisecond) || cursorRescue(460, time.Second) || !cursorRescue(490, 64*time.Millisecond) || cursorBudget(true, 55, time.Second) {
+		t.Fatal("rescue must only use a spare control channel")
+	}
+}

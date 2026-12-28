@@ -21,6 +21,28 @@ const captureHeaderSize = 28
 
 var captureProgram = func() string { return filepath.Join(binDir, "OlanviaCapture.exe") }
 
+// Resetting QSV can produce an immediate IDR. Apply an emergency rate cut
+// when the transport is ready to send that frame, never while it would be
+// discarded. Both the context and the command channel belong to one helper.
+// Normal rate changes, cursor and keyboard events bypass this timer.
+func queueNativeRate(ctx context.Context, rate chan<- byte, target byte, resume *time.Time) {
+	send := func() {
+		if ctx.Err() == nil {
+			select {
+			case rate <- target:
+			default:
+			}
+		}
+	}
+	if resume != nil {
+		if wait := time.Until(*resume); wait > 0 {
+			time.AfterFunc(wait, send)
+			return
+		}
+	}
+	send()
+}
+
 // A helper is optional, so an older installation with FFmpeg keeps working.
 func tryNative(s *Session, width, height int, input func(Event), send videoSink) (started bool, terminal bool, cause error) {
 	path := captureProgram()
@@ -85,15 +107,17 @@ func tryNative(s *Session, width, height int, input func(Event), send videoSink)
 	s.setInput(func(e Event) {
 		switch e.T {
 		case "idr":
+			// Key pictures produced while the sender is deliberately draining
+			// its old reference chain would consume the encoder's IDR cooldown.
+			if until := s.resumeAt.Load(); until != nil && time.Now().Before(*until) {
+				return
+			}
 			select {
 			case keys <- struct{}{}:
 			default:
 			}
 		case "rate":
-			select {
-			case rate <- byte(e.Rate):
-			default:
-			}
+			queueNativeRate(ctx, rate, byte(e.Rate), s.resumeAt.Load())
 		default:
 			input(e)
 		}

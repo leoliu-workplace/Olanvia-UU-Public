@@ -63,6 +63,7 @@ type Device struct {
 	Sessions                         int
 	Encoder, Transport               string
 	Ping                             int64
+	Pending                          bool `json:",omitempty"`
 }
 type Request struct {
 	Fit                                          *displaySize `json:",omitempty"`
@@ -311,29 +312,85 @@ func call(ctx context.Context, q Request) Reply {
 	}
 	return a
 }
-func list(ctx context.Context) []Device {
-	ds := make([]Device, len(cfg.Machines))
-	var wg sync.WaitGroup
-	for i, m := range cfg.Machines {
-		wg.Add(1)
+
+// Return one complete list for all clients. A new client may also consume
+// one early snapshot when only one host is slow. Both snapshots share the
+// same authorization, status requests and deadline. Never cache privileges.
+func list(ctx context.Context, machines []Machine, self string, status func(context.Context, Request) Reply, after time.Duration, early func([]Device)) []Device {
+	type result struct {
+		index  int
+		device Device
+	}
+	ds := make([]Device, len(machines))
+	ready := make(chan result, len(ds))
+	for index, m := range machines {
+		ds[index] = Device{Machine: m, Pending: true}
 		go func() {
-			defer wg.Done()
-			ds[i] = Device{Machine: m}
+			d := Device{Machine: m}
 			ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 			defer cancel()
 			before := time.Now()
-			a := call(ctx, Request{Action: "status", Target: m.ID})
+			a := status(ctx, Request{Action: "status", Target: m.ID})
 			if a.Device != nil {
-				ds[i] = *a.Device
-				ds[i].Machine = m
-				if m.ID != me.ID {
-					ds[i].Ping = time.Since(before).Milliseconds()
+				d = *a.Device
+				d.Machine, d.Pending = m, false
+				if m.ID != self {
+					d.Ping = time.Since(before).Milliseconds()
 				}
 			}
+			ready <- result{index, d}
 		}()
 	}
-	wg.Wait()
+	var timer <-chan time.Time
+	if early != nil && len(ds) > 1 {
+		t := time.NewTimer(after)
+		defer t.Stop()
+		timer = t.C
+	}
+	usable := false
+	for pending := len(ds); pending > 0; {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-timer:
+			timer = nil
+		case r := <-ready:
+			ds[r.index] = r.device
+			usable = usable || r.device.Online
+			pending--
+		}
+		if early != nil && timer == nil && pending > 0 && usable {
+			early(append([]Device(nil), ds...))
+			early = nil
+		}
+	}
 	return ds
+}
+
+func deviceList(w http.ResponseWriter, r *http.Request, local bool) {
+	body := func(ds []Device) map[string]any {
+		return map[string]any{"Self": me.ID, "Local": local, "Devices": ds, "URL": "https://" + me.Host, "KeyWake": len(cfg.Machines) == 2 && !cfg.Standard}
+	}
+	var early func([]Device)
+	streamed := false
+	if f, ok := w.(http.Flusher); ok && r.Header.Get("Accept") == "application/x-ndjson, application/json" {
+		early = func(ds []Device) {
+			streamed = true
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			if json.NewEncoder(w).Encode(body(ds)) == nil {
+				f.Flush()
+			}
+		}
+	}
+	ds := list(r.Context(), cfg.Machines, me.ID, call, 80*time.Millisecond, early)
+	if r.Context().Err() != nil {
+		return
+	}
+	if streamed {
+		_ = json.NewEncoder(w).Encode(body(ds))
+		return
+	}
+	jsonOut(w, body(ds))
 }
 func handler(local bool) http.Handler {
 	root, _ := fs.Sub(assets, "web")
@@ -435,7 +492,7 @@ func handler(local bool) http.Handler {
 		case "bootStatus", "bootUnlock":
 			jsonOut(w, bootWake(r.Context(), q, func() bool { return allowed(r, local) }))
 		case "list":
-			jsonOut(w, map[string]any{"Self": me.ID, "Local": local, "Devices": list(r.Context()), "URL": "https://" + me.Host, "KeyWake": len(cfg.Machines) == 2 && !cfg.Standard})
+			deviceList(w, r, local)
 		case "start", "stop", "extend", "unextend":
 			q.PIN = ""
 			q.Confirmed = false

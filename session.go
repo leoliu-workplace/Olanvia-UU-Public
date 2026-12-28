@@ -125,10 +125,10 @@ func (s *Session) push(e Event) {
 		if e.Rate > current {
 			s.lastRaisedTo = e.Rate
 		}
-		s.control(Event{T: "rate", Rate: e.Rate})
 		if e.urgent && e.Rate < current {
 			s.beginRecovery()
 		}
+		s.control(Event{T: "rate", Rate: e.Rate})
 		return
 	}
 	if e.T == "idr" {
@@ -207,8 +207,14 @@ func (s *Session) receiveChannel(b []byte, reply func([]byte), ordered bool) {
 		if e.Seq == 0 {
 			return
 		}
-	} else if json.Unmarshal(b, &e) != nil {
-		return
+	} else {
+		// json.Unmarshal makes its destination escape. Keep that allocation
+		// out of the high-rate binary motion path.
+		var decoded Event
+		if json.Unmarshal(b, &decoded) != nil {
+			return
+		}
+		e = decoded
 	}
 	if !ordered && e.T != "move" {
 		return

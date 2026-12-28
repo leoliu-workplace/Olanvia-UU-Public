@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSingleHostBoundary(t *testing.T) {
@@ -49,5 +52,51 @@ func TestSingleHostBoundary(t *testing.T) {
 	}
 	if post(true, "/api", "pairing").Code != 200 {
 		t.Fatal("pairing must be available on the local desktop")
+	}
+}
+
+func TestFastAndSlowDevices(t *testing.T) {
+	machines := []Machine{{ID: "mac"}, {ID: "win"}}
+	for _, slow := range []int{0, 1} {
+		var calls atomic.Int32
+		unlocked := make(chan struct{})
+		var preview []Device
+		get := func(ctx context.Context, q Request) Reply {
+			calls.Add(1)
+			if q.Target == machines[slow].ID {
+				select {
+				case <-unlocked:
+				case <-ctx.Done():
+					return Reply{}
+				}
+				return Reply{}
+			}
+			return Reply{Device: &Device{Online: true, Pending: true, Machine: Machine{ID: "unexpected"}}}
+		}
+		ctx, stop := context.WithTimeout(context.Background(), time.Second)
+		final := list(ctx, machines, "win", get, time.Millisecond, func(ds []Device) {
+			preview = ds
+			close(unlocked)
+		})
+		stop()
+		if len(preview) != 2 || !preview[slow].Pending || preview[slow].Online || !preview[1-slow].Online || preview[1-slow].Pending || preview[1-slow].ID != machines[1-slow].ID {
+			t.Fatal("partial list incorrect or overwritten")
+		}
+		if len(final) != 2 || final[slow].Pending || final[slow].Online || !final[1-slow].Online || calls.Load() != 2 {
+			t.Fatal("duplicate request, wrong order or stale state")
+		}
+	}
+	fast := func(context.Context, Request) Reply { return Reply{Device: &Device{Online: true}} }
+	shouldNotStream := func([]Device) { t.Fatal("unexpected partial result") }
+	if len(list(context.Background(), machines, "win", fast, time.Second, shouldNotStream)) != 2 {
+		t.Fatal("dual-host list incomplete")
+	}
+	if len(list(context.Background(), machines[:1], "mac", fast, 0, shouldNotStream)) != 1 {
+		t.Fatal("single-host list incomplete")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := list(ctx, machines, "win", func(ctx context.Context, _ Request) Reply { <-ctx.Done(); return Reply{} }, 0, shouldNotStream); len(got) > 0 && got[0].Online {
+		t.Fatal("canceled probe returned online")
 	}
 }

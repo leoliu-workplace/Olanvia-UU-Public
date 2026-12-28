@@ -3,9 +3,59 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"testing"
+	"time"
 )
+
+func TestQSVRateWaitsForRecoveryWithoutBlockingInput(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rate := make(chan byte, 1)
+	queueNativeRate(ctx, rate, 12, nil)
+	select {
+	case n := <-rate:
+		if n != 12 {
+			t.Fatal("ordinary rate lost")
+		}
+	default:
+		t.Fatal("normal rate update postponed")
+	}
+	after := time.Now().Add(80 * time.Millisecond)
+	queueNativeRate(ctx, rate, 6, &after)
+	select {
+	case <-rate:
+		if time.Now().Before(after) {
+			t.Fatal("QSV reset during video drain")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("recovery never reached the encoder")
+	}
+	// Never tie up the WebRTC input worker on a stalled helper.
+	rate <- 4
+	done := make(chan struct{})
+	go func() {
+		queueNativeRate(ctx, rate, 3, nil)
+		close(done)
+	}()
+	select {
+	case <-done:
+		if <-rate != 4 {
+			t.Fatal("queued request replaced")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("rate blocked the controller")
+	}
+	after = time.Now().Add(25 * time.Millisecond)
+	queueNativeRate(ctx, rate, 3, &after)
+	cancel()
+	select {
+	case <-rate:
+		t.Fatal("rate applied to a cancelled helper")
+	case <-time.After(75 * time.Millisecond):
+	}
+}
 
 func TestCapturePipeBounds(t *testing.T) {
 	makeHeader := func(length, rate, flags uint32) []byte {

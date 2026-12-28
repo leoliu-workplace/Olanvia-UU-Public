@@ -255,12 +255,8 @@ async function rtc(s) {
   s.control.bufferedAmountLowThreshold = 0
   s.control.onbufferedamountlow = () => resumeCorrection(s)
   s.pointer = pc.createDataChannel('pointer', { ordered: false, maxRetransmits: 0 })
-  s.pointer.bufferedAmountLowThreshold = 32
-  s.pointer.onbufferedamountlow = () => {
-    if (s !== live || !s.pending) return
-    clearTimeout(s.flushTimer)
-    flushMotion(s)
-  }
+  s.pointer.bufferedAmountLowThreshold = 64
+  s.pointer.onopen = s.pointer.onbufferedamountlow = () => resumeMotion(s)
   s.pointer.binaryType = s.control.binaryType = 'arraybuffer'
   s.pointer.onmessage = (e) => panelMessage(s, e.data)
   s.control.onmessage = (e) => typeof e.data === 'string' ? controlMsg(s, e.data) : panelMessage(s, e.data)
@@ -331,6 +327,12 @@ async function fallback(s) {
     output: (frame) => {
       try {
         if (live !== s) return
+        // A new, independently decodable picture has already been accepted
+        // after overload. Do not spend another canvas upload on its backlog.
+        if (s.presentAfter != null && frame.timestamp < s.presentAfter) {
+          s.drops++
+          return
+        }
         if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
           canvas.width = frame.displayWidth
           canvas.height = frame.displayHeight
@@ -364,19 +366,22 @@ async function fallback(s) {
       }
       return
     }
-    if (key) s.awaitKey = false
+    const recovered = key && s.ready && (s.awaitKey || s.decoder.decodeQueueSize > 5)
     try {
       if (s.decoder.state === 'unconfigured') {
         if (!codec || !key) return
         s.decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: 'no-preference' })
       }
-      s.decoder.decode(
-        new EncodedVideoChunk({
-          type: key ? 'key' : 'delta',
-          timestamp: Math.floor(performance.now() * 1000),
-          data: b,
-        }),
-      )
+      // WebKit may give all messages in one burst the same coarse clock.
+      const timestamp = Math.max((s.chunkTime ?? -1) + 1, Math.floor(performance.now() * 1000))
+      // The WebSocket supplied this unique ArrayBuffer. Older WebCodecs
+      // implementations ignore the optional transfer list and copy instead.
+      s.decoder.decode(new EncodedVideoChunk({
+        type: key ? 'key' : 'delta', timestamp, data: b, transfer: [b.buffer],
+      }))
+      s.chunkTime = timestamp
+      if (recovered) s.presentAfter = timestamp
+      if (key) s.awaitKey = false
     } catch (err) {
       failed(s, err.message)
     }
@@ -485,6 +490,33 @@ function stallStatus(s, sample, playback, host, now) {
   }
   return s.stall.count >= 3 ? reason : '等待画面更新'
 }
+// If fast frames decode in full but the browser keeps presenting at a
+// lower, steady cadence, show a hint. Never infer hardware refresh rate
+// from a browser counter or override a manually selected quality.
+function presentationHint(s, sample, playback, host, eligible) {
+  let target = 0
+  if (eligible && s.transport === 'rtc' && host.fps >= 90 &&
+      host.frames >= host.fps * 0.9 && sample.fps >= host.fps * 0.9 &&
+      Number.isFinite(sample.decode) && sample.decode < 850 / host.fps &&
+      Number.isFinite(sample.buffer) && sample.buffer < 30 &&
+      Number.isFinite(sample.loss) && sample.loss < 1 && !sample.freezes &&
+      playback?.missed >= 8 && playback.fps < sample.fps * 0.9) {
+    for (const rate of [120, 90, 60]) {
+      if (Math.abs(playback.fps - rate) <= rate * 0.05) {
+        target = rate
+        break
+      }
+    }
+  }
+  const prev = s.presentation
+  if (!target) {
+    s.presentation = null
+    return 0
+  }
+  if (prev?.target === target && prev.source === host.fps) prev.count = Math.min(3, prev.count + 1)
+  else s.presentation = { source: host.fps, target, count: 1 }
+  return s.presentation.count >= 3 ? target : 0
+}
 // A long route can have stable RTT. Use relative RTT for context, never as
 // the sole trigger. The sender may intentionally skip unchanged frames.
 function streamHealth(s, sample, playback, host, now) {
@@ -504,6 +536,8 @@ function streamHealth(s, sample, playback, host, now) {
   const rtts = s.rttWindow
   const base = rtts?.length >= 5 ? [...rtts].sort((a, b) => a - b)[Math.floor(rtts.length / 4)] : null
   const rising = base != null && s.rtt > base + Math.max(65, base / 2)
+  const presentationRate = presentationHint(s, sample, playback, host,
+    !preview && !document.hidden && !warming && !stall && !quiet && !rising)
   if (preview) state = '等待硬件编码'
   else if (document.hidden || warming || !sample) state = '采样中'
   else if (starvation) {
@@ -542,6 +576,8 @@ function streamHealth(s, sample, playback, host, now) {
       if (s.lowDelay && (buffer >= 120 || rising || loss >= 1 || behind)) cause = 'queue'
     } else if (pathPressure) {
       state = '往返波动，播放掉帧'
+    } else if (presentationRate) {
+      state = '播放低于解码帧率'
     } else if (decoderSlow || discarding || behind) {
       state = decoderSlow ? '解码跟不上' : discarding ? '接收端丢帧' : '播放掉帧较多'
       // A fast decoder that keeps up with capture gives us no evidence
@@ -557,7 +593,7 @@ function streamHealth(s, sample, playback, host, now) {
   s.bad = cause ? (s.badCause === cause ? s.bad + 1 : 1) : 0
   s.badCause = cause
   return {
-    state, reduce: s.bad >= (s.stableDetail && cause !== 'receiver' ? 7 : 4) || !!(starvation && cause), rising, starvation, pathPressure,
+    state, presentationRate, reduce: s.bad >= (s.stableDetail && cause !== 'receiver' ? 7 : 4) || !!(starvation && cause), rising, starvation, pathPressure,
     active: !!starvation || (!document.hidden && !warming && !preview && !stall && !quiet),
   }
 }
@@ -730,6 +766,7 @@ async function tick(s) {
     const nack = host.nack ?? report?.nackCount
     $('#stats').innerHTML = [
       ['当前状态', health.state],
+      ...(health.presentationRate ? [['节省带宽', '可试 ' + health.presentationRate + ' FPS']] : []),
       ['传输', s.transport === 'rtc' ? 'WebRTC · UDP' : 'WebSocket · TCP'],
       ...(routeText(host.path) ? [['Tailscale', routeText(host.path)]] : []),
       ...(Number.isFinite(s.iceRTT) ? [['ICE 往返', number(s.iceRTT, ' ms')]] : []),

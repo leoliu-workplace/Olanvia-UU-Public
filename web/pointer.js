@@ -36,7 +36,10 @@ function cancelMotion(s) {
 // The two uint16 coordinates have less than 0.04 px of error on a 4K display.
 function positionPacket(s, e) {
   if (s.inputVersion !== 1) return JSON.stringify(e)
-  const buf = new DataView(new ArrayBuffer(13))
+  // DataChannel.send copies the buffer in the calling task. Each session
+  // has its own scratch. Keep ownership per message on other transports.
+  const buf = s.transport === 'rtc' ? (s.motionBytes ??= new DataView(new ArrayBuffer(13))) :
+    new DataView(new ArrayBuffer(13))
   buf.setUint8(0, e.side ? 0x58 : 0x4d)
   buf.setUint32(1, e.seq)
   buf.setUint32(5, e.after)
@@ -51,9 +54,18 @@ const correctionMs = 36
 function motionDeadline(s) {
   if (!s.lowDelay || !Number.isFinite(s.rtt) || s.rtt < 0 ||
       s.control?.bufferedAmount !== 0) return correctionMs
-  if (s.rtt <= 24) return 16
-  // Moderate, steady Wi-Fi need not jump straight from 16 to 36 ms.
   const samples = s.rttWindow
+  if (s.rtt <= 24) {
+    // A very short, stable route can repair a lost final point within a
+    // 60 Hz refresh. Keep the original drag cap on a blocked motion pipe.
+    if (s.rtt <= 12 && samples?.length >= 5 && s.pointer?.readyState === 'open' && s.pointer.bufferedAmount <= 64) {
+      for (let i = samples.length - 5; i < samples.length; i++)
+        if (!Number.isFinite(samples[i]) || samples[i] < 0 || samples[i] > 16) return 16
+      return 12
+    }
+    return 16
+  }
+  // Moderate, steady Wi-Fi need not jump straight from 16 to 36 ms.
   if (s.rtt > 64 || !samples || samples.length < 5) return correctionMs
   for (let i = samples.length - 5; i < samples.length; i++)
     if (samples[i] > 72 || Math.abs(samples[i] - s.rtt) > 20) return correctionMs
@@ -73,7 +85,9 @@ function correctMotion(s) {
   const wait = Math.min(s.settleAt, s.rescueAt ?? Infinity) - now
   const control = channel(s)
   if (wait > 0 || !control || control.bufferedAmount !== 0) {
-    s.settleTimer = setTimeout(() => correctMotion(s), wait > 0 ? Math.ceil(wait) : 12)
+    // Drain events normally resume us immediately. Leave a bounded
+    // watchdog in case a closing browser transport misses an event.
+    s.settleTimer = setTimeout(() => correctMotion(s), wait > 0 ? Math.ceil(wait) : 32)
     return
   }
   transmit(s, control, positionPacket(s, e))
@@ -107,7 +121,8 @@ function flushMotion(s) {
     }
   } else s.rescueAt = null
   if (wait > 0.25 || blocked) {
-    s.flushTimer = setTimeout(() => flushMotion(s), wait > 0.25 ? Math.ceil(wait) : 4)
+    const backoff = blocked && s.correction ? 24 : 4
+    s.flushTimer = setTimeout(() => flushMotion(s), wait > 0.25 ? Math.ceil(wait) : backoff)
     return
   }
   const e = s.pending
@@ -115,9 +130,13 @@ function flushMotion(s) {
   s.lastMotion = now
   transmit(s, link, positionPacket(s, e))
 }
+function resumeMotion(s) {
+  if (s !== live || !s.ready || !s.pending || s.view) return
+  clearTimeout(s.flushTimer)
+  flushMotion(s)
+}
 function resumeCorrection(s) {
-  if (s !== live || !s.correction || !s.settleTimer || !s.lowDelay ||
-      s.control?.bufferedAmount !== 0) return
+  if (s !== live || !s.correction || !s.settleTimer || s.control?.bufferedAmount !== 0) return
   if (performance.now() < Math.min(s.settleAt, s.rescueAt ?? Infinity)) return
   clearTimeout(s.settleTimer)
   correctMotion(s)
@@ -248,8 +267,21 @@ function drawPanelPoint(s) {
         '" stroke="white" stroke-width="3.6"/><path d="' + path + '" stroke="#101114" stroke-width="' + outline + '"/></svg>'
     }
   }
-  el.hidden = false
+  if (el.hidden) el.hidden = false
   positionPointer(el, r, p, s.hot)
+}
+// Keep one watchdog per receiver instead of cancelling and allocating a
+// timer on every pointer sample. Its deadline follows even duplicate packets.
+function expirePanelPoint(s) {
+  s.panelExpiry = null
+  if (s !== live || !s.remotePoint) return
+  const wait = s.panelDeadline - performance.now()
+  if (wait > 0) {
+    s.panelExpiry = setTimeout(() => expirePanelPoint(s), Math.ceil(wait))
+    return
+  }
+  s.remotePoint = null
+  drawPanelPoint(s)
 }
 function panelMessage(s, data) {
   if (live !== s || !s.panelCursor || !(data instanceof ArrayBuffer) || data.byteLength !== 10) return
@@ -261,7 +293,16 @@ function panelMessage(s, data) {
   const next = shape ? {shape, x: b.getUint16(6) / 65535, y: b.getUint16(8) / 65535} : null
   // Do not echo a stationary local mouse back as a second pointer.
   if (next && s.mouse && Math.abs(next.x - pos.x) < 0.001 && Math.abs(next.y - pos.y) < 0.001) return
-  const wasVisible = !!s.remotePoint
+  const previous = s.remotePoint
+  if (next) {
+    s.panelDeadline = performance.now() + 1650
+    if (!s.panelExpiry) s.panelExpiry = setTimeout(() => expirePanelPoint(s), 1650)
+    if (previous && previous.x === next.x && previous.y === next.y && previous.shape === shape &&
+        s.panelTip && !s.panelTip.hidden && !s.mouse && !s.touchActive) return
+  } else {
+    clearTimeout(s.panelExpiry)
+    s.panelExpiry = null
+  }
   s.remotePoint = next
   if (next) {
     s.mouse = s.touchActive = false
@@ -269,12 +310,6 @@ function panelMessage(s, data) {
     // from the physical mouse to touch. Do not send it back to the host.
     if (!s.view) pos = { x: next.x, y: next.y }
   }
-  clearTimeout(s.panelExpiry)
-  if (next) s.panelExpiry = setTimeout(() => {
-    if (s !== live) return
-    s.remotePoint = null
-    drawPanelPoint(s)
-  }, 1650)
-  if (wasVisible && next) drawPanelPoint(s)
+  if (previous && next) drawPanelPoint(s)
   else paintPointer(s)
 }

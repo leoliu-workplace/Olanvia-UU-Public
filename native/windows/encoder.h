@@ -13,6 +13,7 @@
 #pragma warning(pop)
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
@@ -206,7 +207,14 @@ class Encoder {
     mfxExtCodingOption3 op3{};
     mfxExtVideoSignalInfo color{};
     mfxExtBuffer* options[3]={&op2.Header,&op3.Header,&color.Header};
-    std::vector<mfxU8> bits;
+    // A contiguous output buffer is required by oneVPL. Let Windows zero
+    // pages on demand instead of touching all four MiB for every session.
+    static constexpr mfxU32 maxBytes=4u<<20;
+    struct ReleaseBits {
+        void operator()(mfxU8* p) const noexcept { VirtualFree(p,0,MEM_RELEASE); }
+    };
+    std::unique_ptr<mfxU8,ReleaseBits> bits{static_cast<mfxU8*>(
+        VirtualAlloc(nullptr,maxBytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE))};
     int ceiling;
     void setRate(int mbps) {
         const int k=mbps*1000;
@@ -220,7 +228,8 @@ class Encoder {
     }
 public:
     int currentRate;
-    Encoder(Device& device,int w,int h,int fps,int mbps):dev(device),bits(4<<20),ceiling(mbps),currentRate(mbps) {
+    Encoder(Device& device,int w,int h,int fps,int mbps):dev(device),ceiling(mbps),currentRate(mbps) {
+        if (!bits) throw std::bad_alloc();
         api.init(dev.gpu.get());
         par.IOPattern=MFX_IOPATTERN_IN_VIDEO_MEMORY;
         par.AsyncDepth=1;
@@ -300,8 +309,8 @@ public:
         mfxEncodeCtrl ctrl{};
         if (key) ctrl.FrameType=MFX_FRAMETYPE_I | MFX_FRAMETYPE_REF | MFX_FRAMETYPE_IDR;
         mfxBitstream bs{};
-        bs.Data=bits.data();
-        bs.MaxLength=static_cast<mfxU32>(bits.size());
+        bs.Data=bits.get();
+        bs.MaxLength=maxBytes;
         mfxSyncPoint sync=nullptr;
         for(int attempt=0;attempt<10;++attempt) {
             auto rc=api.MFXVideoENCODE_EncodeFrameAsync(api.session,&ctrl,frame,&bs,&sync);

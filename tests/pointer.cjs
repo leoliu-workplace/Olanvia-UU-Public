@@ -68,6 +68,22 @@ function checkMotionClock() {
       control: channel('control'),
     })
   }
+  const sample = {seq:0xffffffff,after:0x12345678,x:0.25,y:0.75}
+  const primary=start()
+  const first=context.positionPacket(primary,sample)
+  assert.equal(first.byteLength,13)
+  const saved=new DataView(first.slice(0))
+  const secondary=context.positionPacket(primary,{...sample,seq:1,side:true})
+  assert.equal(saved.getUint8(0),0x4d)
+  assert.equal(saved.getUint32(1),0xffffffff)
+  assert.equal(saved.getUint32(5),0x12345678)
+  assert.equal(saved.getUint16(9),16384)
+  assert.equal(saved.getUint16(11),49151)
+  assert.equal(secondary,first)
+  assert.equal(new DataView(secondary).getUint8(0),0x58)
+  assert.notEqual(context.positionPacket(start(),sample),first)
+  primary.transport='ws'
+  assert.notEqual(context.positionPacket(primary,sample),context.positionPacket(primary,sample))
   const send = context.send
   const move = () => send({ t: 'move', x: 0.2, y: 0.3 })
   let s = start()
@@ -101,6 +117,9 @@ function checkMotionClock() {
   s.rttWindow[2]=135
   assert.equal(context.motionDeadline(s),36)
   s.rtt=9
+  assert.equal(context.motionDeadline(s),16)
+  s.rttWindow=[7,8,7,10,9]
+  assert.equal(context.motionDeadline(s),12)
   s.pointer.readyState='connecting'
   for(let i=0;i<105;i++){move();advance(1)}
   advance(50)

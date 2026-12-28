@@ -207,7 +207,10 @@ int run(const Display& screen,int w,int h,int fps,int mbps,bool cursor) {
         if (!content && (!count || (!refresh && now<refreshAt))) {
             if (!count && now-start>25000000) throw std::runtime_error("no WGC surface");
             int64_t wait=120000;
-            if (pending) wait=std::min(wait,(matched?ready:deadline)-now);
+            // Use the same eligibility point as the content decision above.
+            // Waiting to the nominal deadline adds a full slack interval
+            // on a 120/144 Hz source negotiated at 60 FPS.
+            if (pending) wait=std::min(wait,ready-now);
             if (count) wait=std::min(wait,refreshAt-now);
             if (deadlineTimer && pending) {
                 LARGE_INTEGER due{};
